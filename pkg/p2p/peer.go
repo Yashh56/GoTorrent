@@ -1,6 +1,7 @@
 package p2p
 
 import (
+	"encoding/binary"
 	"net"
 	"strconv"
 	"time"
@@ -38,6 +39,32 @@ func New(peerInfo tracker.Peer, ourPeerID, infoHash [20]byte) (*Peer, error) {
 		ID:      handshake.PeerID,
 		Address: address,
 	}, nil
+}
+
+func (p *Peer) SendUnchoke() error {
+	msg := Message{
+		ID: MsgUnChoke,
+	}
+	_, err := p.Conn.Write(msg.Serialize())
+	return err
+}
+
+func (p *Peer) SendInterested() error {
+	msg := Message{
+		ID: MsgInterested,
+	}
+	_, err := p.Conn.Write(msg.Serialize())
+	return err
+}
+
+func (p *Peer) SendRequest(index, begin, length int) error {
+	payload := make([]byte, 12)
+	binary.BigEndian.PutUint32(payload[0:4], uint32(index))
+	binary.BigEndian.PutUint32(payload[4:8], uint32(begin))
+	binary.BigEndian.PutUint32(payload[8:12], uint32(length))
+	msg := Message{ID: MsgRequest, Payload: payload}
+	_, err := p.Conn.Write(msg.Serialize())
+	return err
 }
 
 func (p *Peer) Close() error {
