@@ -1,7 +1,6 @@
-package p2p
+package handshake
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 )
@@ -10,6 +9,14 @@ type Handshake struct {
 	Pstr     string
 	InfoHash [20]byte
 	PeerID   [20]byte
+}
+
+func New(infoHash, peerID [20]byte) *Handshake {
+	return &Handshake{
+		Pstr:     "BitTorrent protocol",
+		InfoHash: infoHash,
+		PeerID:   peerID,
+	}
 }
 
 func (h *Handshake) Serialize() []byte {
@@ -50,25 +57,4 @@ func ReadHandshake(r io.Reader) (*Handshake, error) {
 		InfoHash: infoHash,
 		PeerID:   peerID,
 	}, nil
-}
-
-func completeHandshake(conn io.ReadWriter, infohash, peerID [20]byte) (*Handshake, error) {
-	myHandshake := Handshake{
-		Pstr:     "BitTorrent protocol",
-		InfoHash: infohash,
-		PeerID:   peerID,
-	}
-	_, err := conn.Write(myHandshake.Serialize())
-	if err != nil {
-		return nil, err
-	}
-	peerHandshake, err := ReadHandshake(conn)
-	if err != nil {
-		return nil, err
-	}
-
-	if !bytes.Equal(peerHandshake.InfoHash[:], infohash[:]) {
-		return nil, fmt.Errorf("expected infoHash %x but got %x", infohash, peerHandshake.InfoHash)
-	}
-	return peerHandshake, nil
 }
