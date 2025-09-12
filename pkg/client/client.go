@@ -1,89 +1,138 @@
 package client
 
 import (
-	"log"
+	"bytes"
+	"fmt"
+	"net"
+	"strconv"
+	"time"
 
-	"github.com/Yashh56/GoTorrent/pkg/p2p"
-	"github.com/Yashh56/GoTorrent/pkg/torrent"
-	"github.com/Yashh56/GoTorrent/pkg/tracker"
+	"github.com/Yashh56/GoTorrent/pkg/bitfield"
+	"github.com/Yashh56/GoTorrent/pkg/handshake"
+	"github.com/Yashh56/GoTorrent/pkg/message"
+	"github.com/Yashh56/GoTorrent/pkg/peers"
 )
 
 type Client struct {
-	TorrentFile torrent.TorrentFile
-	PeerID      [20]byte
-	Peers       []*p2p.Peer
+	Conn     net.Conn
+	Choked   bool
+	Bitfield bitfield.Bitfield
+	Peer     peers.Peer
+	InfoHash [20]byte
+	PeerID   [20]byte
 }
 
-func New(tf torrent.TorrentFile, peerID [20]byte) (*Client, error) {
+func New(peer peers.Peer, peerID, infoHash [20]byte) (*Client, error) {
+	var addr = net.JoinHostPort(peer.IP.String(), strconv.Itoa(int(peer.Port)))
+	conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
+	if err != nil {
+		return nil, err
+	}
+
+	_, err = completeHandshake(conn, infoHash, peerID)
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+
+	fmt.Println("Handshake has been done")
+
+	bf, err := recvBitfield(conn)
+
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+
+	fmt.Println("We received the bitfield from the peers")
+
 	return &Client{
-		TorrentFile: tf,
-		PeerID:      peerID,
+		Conn:     conn,
+		Choked:   true,
+		Bitfield: bf,
+		Peer:     peer,
+		InfoHash: infoHash,
+		PeerID:   peerID,
 	}, nil
 }
 
-func (c *Client) Download() error {
-	log.Println("Starting Download for ", c.TorrentFile.Name)
-	peersInfo, err := tracker.RequestPeers(&c.TorrentFile, c.PeerID)
-	if err != nil {
-		return err
-	}
-	if len(peersInfo) == 0 {
-		log.Println("No Peers Found.")
-		return nil
-	}
-	log.Printf("Found %d peers", len(peersInfo))
+func completeHandshake(conn net.Conn, infoHash, peerID [20]byte) (*handshake.Handshake, error) {
+	conn.SetDeadline(time.Now().Add(3 * time.Second))
+	defer conn.SetDeadline(time.Time{})
 
-	for _, peerInfo := range peersInfo {
-		go c.startPeerSession(peerInfo)
+	req := handshake.New(infoHash, peerID)
+	_, err := conn.Write(req.Serialize())
+	if err != nil {
+		return nil, err
 	}
-	select {}
+
+	res, err := handshake.ReadHandshake(conn)
+
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(res.InfoHash[:], infoHash[:]) {
+		return nil, fmt.Errorf("Expected infohash %x but got %x", res.InfoHash, infoHash)
+
+	}
+	return res, nil
+
 }
 
-func (c *Client) startPeerSession(peerInfo tracker.Peer) {
-	log.Printf("Connecting to %s", peerInfo.IP.String())
-	peer, err := p2p.New(peerInfo, c.PeerID, c.TorrentFile.InfoHash)
+func recvBitfield(conn net.Conn) (bitfield.Bitfield, error) {
+	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	defer conn.SetDeadline(time.Time{})
+
+	msg, err := message.ReadMessage(conn)
+
 	if err != nil {
-		log.Printf("Failed to connect to %s. Disconnecting. Error: %v", peerInfo.IP.String(), err)
-		return
+		return nil, err
 	}
-	log.Printf("Connection established with %s", peer.Address)
-	defer peer.Close()
-
-	msg, err := p2p.ReadMessage(peer.Conn)
-	if err != nil || msg == nil || msg.ID != p2p.MsgBitfield {
-		log.Printf("Expected bitfield from %s but got something else. Disconnecting.", peer.Address)
-		return
+	if msg.ID != message.MsgBitfield {
+		err := fmt.Errorf("Expected bitfield but got ID %d", msg.ID)
+		return nil, err
 	}
 
-	peer.Bitfield = msg.Payload
-	log.Printf("Received BitField from %s", peer.Address)
+	return msg.Payload, nil
+}
 
-	if err := peer.SendUnchoke(); err != nil {
-		log.Printf("Failed to send unchoke to %s. Disconnected")
-		return
-	}
-	if err := peer.SendInterested(); err != nil {
-		log.Printf("Failed to send interested to %s. Disconnecting.", peer.Address)
-		return
-	}
+func (c *Client) Read() (*message.Message, error) {
+	msg, err := message.ReadMessage(c.Conn)
+	return msg, err
+}
 
-	for {
-		msg, err := p2p.ReadMessage(peer.Conn)
-		if err != nil {
-			log.Printf("Connection with %s lost. Error: %v", peer.Address, err)
-			return
-		}
-		if msg == nil {
-			continue
-		}
+func (c *Client) SendRequest(index, begin, length int) error {
+	req := message.FormatRequest(index, begin, length)
+	_, err := c.Conn.Write(req.Serialize())
+	return err
+}
 
-		switch msg.ID {
-		case p2p.MsgChoke:
-			peer.Choked = true
-		case p2p.MsgUnChoke:
-			peer.Choked = false
-		case p2p.MsgPiece:
-			//Todo : will implement soon
-		}
+func (c *Client) SendInterested() error {
+	msg := message.Message{
+		ID: message.MsgInterested,
 	}
+	_, err := c.Conn.Write(msg.Serialize())
+	return err
+}
+
+func (c *Client) SendNotInterested() error {
+	msg := message.Message{
+		ID: message.MsgNotInterested,
+	}
+	_, err := c.Conn.Write(msg.Serialize())
+	return err
+}
+
+func (c *Client) SendUnchoke() error {
+	msg := message.Message{
+		ID: message.MsgUnChoke,
+	}
+	_, err := c.Conn.Write(msg.Serialize())
+	return err
+}
+
+func (c *Client) SendHave(index int) error {
+	msg := message.FormatHave(index)
+	_, err := c.Conn.Write(msg.Serialize())
+	return err
 }
