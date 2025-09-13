@@ -117,6 +117,17 @@ func (t *TorrentFile) DownloadToFile(path string) error {
 	if err != nil {
 		return err
 	}
+	if len(path) == 0 {
+		outFile, err := os.Create(t.Name)
+		if err != nil {
+			return err
+		}
+		defer outFile.Close()
+		_, err = outFile.Write(buf)
+		if err != nil {
+			return err
+		}
+	}
 	outFile, err := os.Create(path)
 	if err != nil {
 		return err
