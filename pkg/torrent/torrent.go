@@ -12,12 +12,13 @@ import (
 )
 
 type TorrentFile struct {
-	Announce    string
-	InfoHash    [20]byte
-	PieceHashes [][20]byte
-	PieceLength int
-	Length      int
-	Name        string
+	Announce     string
+	InfoHash     [20]byte
+	PieceHashes  [][20]byte
+	AnnounceList []string
+	PieceLength  int
+	Length       int
+	Name         string
 }
 
 type bencodeInfo struct {
@@ -90,6 +91,13 @@ func Open(path string) (TorrentFile, error) {
 	if err != nil {
 		return TorrentFile{}, err
 	}
+	fmt.Println("Torrent Info:")
+	fmt.Println("  Announce:", bto.Announce)
+	fmt.Println("  Name:", bto.Info.Name)
+	fmt.Println("  Length:", bto.Info.Length)
+	fmt.Println("  Piece length:", bto.Info.PieceLength)
+	fmt.Println("  Number of pieces:", len(bto.Info.Pieces)/20)
+
 	return bto.toTorrentFile()
 }
 
