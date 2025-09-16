@@ -14,7 +14,6 @@ import (
 )
 
 const MaxBlockSize = 16384
-
 const MaxBacklog = 5
 
 type Torrent struct {
@@ -25,6 +24,7 @@ type Torrent struct {
 	PieceLength int
 	Length      int
 	Name        string
+	Announce    string
 }
 
 type pieceWork struct {
@@ -47,42 +47,82 @@ type pieceProgress struct {
 	backlog    int
 }
 
-func (t *Torrent) startDownloadWorker(peer peers.Peer, workQueue chan *pieceWork, results chan *pieceResult) {
+func (t *Torrent) startDownloadWorker(peer peers.Peer, workQueue chan *pieceWork, results chan *pieceResult, done chan struct{}) {
+	defer func() {
+		// Signal that this worker is done
+		select {
+		case done <- struct{}{}:
+		default:
+		}
+	}()
+
 	c, err := client.New(peer, t.PeerID, t.InfoHash)
 	if err != nil {
-		log.Printf("Handshake has been failed with %s. Disconnecting\n", peer.IP)
+		log.Printf("Handshake failed with %s: %v\n", peer.IP, err)
 		return
 	}
 	defer c.Conn.Close()
-	log.Println("Completed the Handshake with ", peer.IP)
+	log.Printf("Completed handshake with %s\n", peer.IP)
 
 	c.SendUnchoke()
 	c.SendInterested()
 
-	for pw := range workQueue {
-		if !c.Bitfield.HasPiece(pw.index) {
-			workQueue <- pw
-			continue
-		}
+	for {
+		select {
+		case pw, ok := <-workQueue:
+			if !ok {
+				// Work queue closed, exit
+				return
+			}
 
-		buf, err := attemptDownloadPiece(c, pw)
-		if err != nil {
-			log.Println("Exiting", err)
-			workQueue <- pw
+			if !c.Bitfield.HasPiece(pw.index) {
+				// Put work back and continue to next iteration
+				select {
+				case workQueue <- pw:
+				case <-time.After(1 * time.Second):
+					// If we can't put it back, just continue
+				}
+				continue
+			}
+
+			buf, err := attemptDownloadPiece(c, pw)
+			if err != nil {
+				log.Printf("Failed to download piece #%d from %s: %v\n", pw.index, peer.IP, err)
+				// Put work back and exit this worker
+				select {
+				case workQueue <- pw:
+				case <-time.After(1 * time.Second):
+				}
+				return
+			}
+
+			err = checkIntegrity(pw, buf)
+			if err != nil {
+				log.Printf("Piece #%d failed integrity check from %s\n", pw.index, peer.IP)
+				// Put work back and continue
+				select {
+				case workQueue <- pw:
+				case <-time.After(1 * time.Second):
+				}
+				continue
+			}
+
+			c.SendHave(pw.index)
+
+			// Send result
+			select {
+			case results <- &pieceResult{pw.index, buf}:
+			case <-time.After(5 * time.Second):
+				log.Printf("Timeout sending result for piece #%d\n", pw.index)
+				return
+			}
+
+		case <-time.After(30 * time.Second):
+			// Worker timeout - no work available
+			log.Printf("Worker for %s timed out waiting for work\n", peer.IP)
 			return
 		}
-
-		err = checkIntegrity(pw, buf)
-		if err != nil {
-			log.Printf("Piece #%d failed integrity check\n", pw.index)
-			workQueue <- pw
-			continue
-		}
-
-		c.SendHave(pw.index)
-		results <- &pieceResult{pw.index, buf}
 	}
-
 }
 
 func attemptDownloadPiece(c *client.Client, pw *pieceWork) ([]byte, error) {
@@ -103,6 +143,7 @@ func attemptDownloadPiece(c *client.Client, pw *pieceWork) ([]byte, error) {
 				if pw.length-state.requested < blockSize {
 					blockSize = pw.length - state.requested
 				}
+
 				err := c.SendRequest(pw.index, state.requested, blockSize)
 				if err != nil {
 					return nil, err
@@ -111,6 +152,7 @@ func attemptDownloadPiece(c *client.Client, pw *pieceWork) ([]byte, error) {
 				state.requested += blockSize
 			}
 		}
+
 		err := state.readMessage()
 		if err != nil {
 			return nil, err
@@ -127,6 +169,7 @@ func (state *pieceProgress) readMessage() error {
 	if msg == nil {
 		return nil
 	}
+
 	switch msg.ID {
 	case message.MsgUnChoke:
 		state.client.Choked = false
@@ -152,37 +195,83 @@ func (state *pieceProgress) readMessage() error {
 func checkIntegrity(pw *pieceWork, buf []byte) error {
 	hash := sha1.Sum(buf)
 	if !bytes.Equal(hash[:], pw.hash[:]) {
-		return fmt.Errorf("Index %d failed integrity check", pw.index)
+		return fmt.Errorf("piece %d failed integrity check", pw.index)
 	}
 	return nil
 }
 
 func (t *Torrent) Download() ([]byte, error) {
-	log.Println("Starting Download for: ", t.Name)
+	log.Printf("Starting download for: %s\n", t.Name)
+
+	// Check if we have any peers
+	if len(t.Peers) == 0 {
+		return nil, fmt.Errorf("no peers available for download")
+	}
+
+	log.Printf("Found %d peers for download\n", len(t.Peers))
+
 	workQueue := make(chan *pieceWork, len(t.PieceHashes))
 	results := make(chan *pieceResult)
+	done := make(chan struct{}, len(t.Peers))
 
+	// Fill work queue
 	for index, hash := range t.PieceHashes {
 		length := t.calculatePieceSize(index)
 		workQueue <- &pieceWork{index, hash, length}
 	}
 
+	// Start workers
+	activeWorkers := 0
 	for _, peer := range t.Peers {
-		go t.startDownloadWorker(peer, workQueue, results)
+		go t.startDownloadWorker(peer, workQueue, results, done)
+		activeWorkers++
 	}
+
 	buf := make([]byte, t.Length)
 	donePieces := 0
-	for donePieces < len(t.PieceHashes) {
-		res := <-results
-		begin, end := t.calculateBoundsForPiece(res.index)
-		copy(buf[begin:end], res.buf)
-		donePieces++
+	totalPieces := len(t.PieceHashes)
 
-		percent := float64(donePieces) / float64(len(t.PieceHashes)) * 100
-		numWorkers := runtime.NumGoroutine() - 1
-		log.Printf("(%0.2f%%) Downloaded piece #%d from %d peers\n", percent, res.index, numWorkers)
+	// Download timeout
+	downloadTimeout := time.After(10 * time.Minute)
+
+	for donePieces < totalPieces && activeWorkers > 0 {
+		select {
+		case res := <-results:
+			begin, end := t.calculateBoundsForPiece(res.index)
+			copy(buf[begin:end], res.buf)
+			donePieces++
+
+			percent := float64(donePieces) / float64(totalPieces) * 100
+			numWorkers := runtime.NumGoroutine() - 1
+			log.Printf("(%0.2f%%) Downloaded piece #%d from %d peers\n", percent, res.index, numWorkers)
+
+		case <-done:
+			activeWorkers--
+			log.Printf("Worker finished, %d workers remaining\n", activeWorkers)
+
+			if activeWorkers == 0 {
+				return nil, fmt.Errorf("all workers finished but only downloaded %d/%d pieces", donePieces, totalPieces)
+			}
+
+		case <-downloadTimeout:
+			close(workQueue)
+			return nil, fmt.Errorf("download timeout: only downloaded %d/%d pieces", donePieces, totalPieces)
+
+		case <-time.After(30 * time.Second):
+			if donePieces == 0 {
+				close(workQueue)
+				return nil, fmt.Errorf("no progress after 30 seconds, downloaded %d/%d pieces", donePieces, totalPieces)
+			}
+		}
 	}
+
+	if donePieces < totalPieces {
+		close(workQueue)
+		return nil, fmt.Errorf("incomplete download: %d/%d pieces", donePieces, totalPieces)
+	}
+
 	close(workQueue)
+	log.Printf("Download completed successfully: %s\n", t.Name)
 	return buf, nil
 }
 

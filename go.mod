@@ -1,5 +1,7 @@
 module github.com/Yashh56/GoTorrent
 
-go 1.22.3
+go 1.23
 
-require github.com/jackpal/bencode-go v1.0.2 // indirect
+toolchain go1.24.7
+
+require github.com/jackpal/bencode-go v1.0.2
