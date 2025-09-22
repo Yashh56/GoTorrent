@@ -1,2 +1,6 @@
 testData/
 *.iso
+*.db
+*.log
+*.env
+*.exe
