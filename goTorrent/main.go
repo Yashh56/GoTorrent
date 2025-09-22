@@ -29,7 +29,7 @@ func main() {
 		fmt.Println("\nOptions:")
 		flag.PrintDefaults()
 		fmt.Println("\nExamples:")
-		fmt.Println("  daemon                    # Start on default port 12345")
+		fmt.Println("  daemon                    # Start on default port 5000")
 		fmt.Println("  daemon -port 9999        # Start on port 9999")
 		fmt.Println("  daemon -db /tmp/tor.db   # Use custom database location")
 		return
