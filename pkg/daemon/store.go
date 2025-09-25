@@ -35,6 +35,7 @@ func NewStore(dbPath string) (*Store, error) {
 		status TEXT,
 		bytes_downloaded INTEGER,
 		bitfield BLOB,
+		state INTEGER DEFAULT 0, 
 		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);`
 	_, err = db.Exec(createTableSQL)
@@ -59,50 +60,54 @@ func (s *Store) AddTorrent(t *p2p.Torrent) error {
 		bitfield = make([]byte, (len(t.PieceHashes)+7)/8)
 	}
 
+	t.Mu.Lock()
+	t.Status = "Stopped"
+	t.State = p2p.StatePaused
+	t.Mu.Unlock()
+
 	_, err := s.db.Exec(`
-		INSERT INTO torrents (info_hash, name, length, piece_length, piece_hashes, announce, status, bytes_downloaded, bitfield)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(info_hash) DO UPDATE SET
-			name=excluded.name,
-			announce=excluded.announce;`,
+		INSERT INTO torrents (info_hash, name, length, piece_length, piece_hashes, announce, status, bytes_downloaded, bitfield, state)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(info_hash) DO NOTHING;`, // ON CONFLICT ensures we don't overwrite existing torrents
 		fmt.Sprintf("%x", t.InfoHash), t.Name, t.Length, t.PieceLength, hashesBlob.Bytes(),
-		t.Announce, "Stopped", 0, bitfield)
+		t.Announce, t.Status, t.BytesDownloaded, bitfield, t.State) // Pass t.State as the value
 
 	return err
 }
 
 // LoadTorrents retrieves all torrents from the database to be managed by the daemon.
 func (s *Store) LoadTorrents() (map[string]*p2p.Torrent, error) {
-	rows, err := s.db.Query(`SELECT info_hash, name, length, piece_length, piece_hashes, announce, 
-		status, bytes_downloaded, bitfield FROM torrents ORDER BY updated_at DESC`)
+	rows, err := s.db.Query(`
+		SELECT info_hash, name, length, piece_length, piece_hashes, announce, 
+		       status, bytes_downloaded, bitfield 
+		FROM torrents ORDER BY updated_at DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query torrents: %w", err)
 	}
 	defer rows.Close()
 
 	torrents := make(map[string]*p2p.Torrent)
+	log.Println("Loading torrents from database...")
+
 	for rows.Next() {
 		var t p2p.Torrent
-		var infoHashStr, name, announce, status string
-		var length, pieceLength int
-		var bytesDownloaded int64
+		var infoHashStr, loadedStatus string
 		var hashesBlob, bitfieldBlob []byte
 
-		if err := rows.Scan(&infoHashStr, &name, &length, &pieceLength, &hashesBlob, &announce,
-			&status, &bytesDownloaded, &bitfieldBlob); err != nil {
+		if err := rows.Scan(
+			&infoHashStr, &t.Name, &t.Length, &t.PieceLength, &hashesBlob, &t.Announce,
+			&loadedStatus, &t.BytesDownloaded, &bitfieldBlob,
+		); err != nil {
 			log.Printf("Error scanning torrent row: %v", err)
 			continue
 		}
 
-		infoHashBytes, _ := hex.DecodeString(infoHashStr)
+		infoHashBytes, err := hex.DecodeString(infoHashStr)
+		if err != nil {
+			log.Printf("Error decoding info hash '%s' from DB: %v", infoHashStr, err)
+			continue
+		}
 		copy(t.InfoHash[:], infoHashBytes)
-		t.Name = name
-		t.Length = length
-		t.PieceLength = pieceLength
-		t.Announce = announce
-		t.Status = "Stopped" // All torrents start as "Stopped"
-		t.State = p2p.StatePaused
-		t.BytesDownloaded = bytesDownloaded
 
 		const hashLen = 20
 		numHashes := len(hashesBlob) / hashLen
@@ -111,18 +116,27 @@ func (s *Store) LoadTorrents() (map[string]*p2p.Torrent, error) {
 			copy(t.PieceHashes[i][:], hashesBlob[i*hashLen:(i+1)*hashLen])
 		}
 
-		// Set bitfield
 		t.OurBitfield = make(bitfield.Bitfield, len(bitfieldBlob))
 		copy(t.OurBitfield, bitfieldBlob)
 
+		if loadedStatus == "Completed" {
+			t.Status = "Completed"
+			t.State = p2p.StateSeeding // A completed torrent is ready to seed
+		} else {
+			t.Status = "Stopped"
+			t.State = p2p.StatePaused
+		}
+
+		log.Printf("  -> Loaded '%s' (Status: %s, Progress: %.2fMB)", t.Name, loadedStatus, float64(t.BytesDownloaded)/(1024*1024))
 		torrents[infoHashStr] = &t
 	}
+
 	return torrents, nil
 }
 
 // UpdateTorrentState updates the full state of a torrent in the database.
 func (s *Store) UpdateTorrentProgress(t *p2p.Torrent) error {
-	status, downloaded, _ := t.GetStatus()
+	status, downloaded, _, _ := t.GetStatus()
 	t.Mu.RLock()
 	bitfield := t.OurBitfield
 	state := t.State
@@ -150,6 +164,12 @@ func (s *Store) RemoveTorrent(infoHashStr string) error {
 		return errors.New("torrent not found in database")
 	}
 	return nil
+}
+
+func (s *Store) GetTotalDownloaded() (int64, error) {
+	var total int64
+	err := s.db.QueryRow("SELECT COALESCE(SUM(bytes_downloaded), 0) FROM torrents").Scan(&total)
+	return total, err
 }
 
 // Close gracefully closes the database connection.

@@ -27,21 +27,23 @@ const (
 )
 
 type Torrent struct {
-	Peers           []peers.Peer
-	PeerID          [20]byte
-	InfoHash        [20]byte
-	PieceHashes     [][20]byte
-	PieceLength     int
-	Length          int
-	Name            string
-	Announce        string
-	Mu              sync.RWMutex
-	BytesDownloaded int64
-	Status          string
-	ActivePeers     int
-	State           uint8
-	stateCh         chan uint8
-	OurBitfield     bitfield.Bitfield
+	Peers               []peers.Peer
+	PeerID              [20]byte
+	InfoHash            [20]byte
+	PieceHashes         [][20]byte
+	PieceLength         int
+	Length              int
+	Name                string
+	Announce            string
+	Mu                  sync.RWMutex
+	BytesDownloaded     int64
+	Status              string
+	ActivePeers         int
+	State               uint8
+	stateCh             chan uint8
+	lastBytesDownloaded int64
+	DownloadSpeed       float64
+	OurBitfield         bitfield.Bitfield
 }
 
 type pieceWork struct {
@@ -169,6 +171,26 @@ func (t *Torrent) Resume() {
 	}
 }
 
+func (t *Torrent) startSpeedCalculator() {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+
+	for range ticker.C {
+		t.Mu.Lock()
+		if t.Status != "Downloading" {
+			t.DownloadSpeed = 0
+			t.lastBytesDownloaded = t.BytesDownloaded
+			t.Mu.Unlock()
+			continue
+		}
+
+		bytesSinceLastTick := t.BytesDownloaded - t.lastBytesDownloaded
+		t.DownloadSpeed = float64(bytesSinceLastTick) / 2
+		t.lastBytesDownloaded = t.BytesDownloaded
+		t.Mu.Unlock()
+	}
+}
+
 func (t *Torrent) Download(store StoreInterface, file *os.File) error {
 	log.Printf("Starting download for: %s\n", t.Name)
 	t.stateCh = make(chan uint8)
@@ -229,6 +251,32 @@ func (t *Torrent) Download(store StoreInterface, file *os.File) error {
 	totalPieces := len(t.PieceHashes)
 	downloadTimeout := time.After(10 * time.Minute)
 
+	progressUpdates := make(chan struct{}, 1)
+	var dbUpdateWg sync.WaitGroup
+	dbUpdateWg.Add(1)
+
+	go func() {
+		defer dbUpdateWg.Done()
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case _, ok := <-progressUpdates:
+				if !ok {
+					if err := store.UpdateTorrentProgress(t); err != nil {
+						log.Printf("CRITICAL: Failed to save final progress to DB: %v", err)
+					}
+					return
+				}
+			case <-ticker.C:
+				if err := store.UpdateTorrentProgress(t); err != nil {
+					log.Printf("ERROR: Failed to save progress to DB: %v", err)
+
+				}
+			}
+		}
+	}()
+
 	for donePieces < totalPieces && activeWorkers > 0 {
 		select {
 		case newState := <-t.stateCh:
@@ -266,11 +314,10 @@ func (t *Torrent) Download(store StoreInterface, file *os.File) error {
 				donePieces++
 			}
 			t.Mu.Unlock()
-
-			if donePieces%5 == 0 {
-				go store.UpdateTorrentProgress(t)
+			select {
+			case progressUpdates <- struct{}{}:
+			default:
 			}
-
 			percent := float64(t.BytesDownloaded) / float64(t.Length) * 100
 			log.Printf("(%0.2f%%) Downloaded piece #%d", percent, res.index)
 
@@ -301,6 +348,10 @@ func (t *Torrent) Download(store StoreInterface, file *os.File) error {
 		}
 	}
 
+	close(workQueue)
+	close(progressUpdates)
+	dbUpdateWg.Wait()
+
 	if donePieces < totalPieces {
 		return fmt.Errorf("incomplete download: %d/%d pieces", donePieces, totalPieces)
 	}
@@ -310,7 +361,11 @@ func (t *Torrent) Download(store StoreInterface, file *os.File) error {
 	t.State = StateSeeding
 	t.Mu.Unlock()
 
-	store.UpdateTorrentProgress(t)
+	log.Printf("Download completed for '%s'. Performing final save to DB.", t.Name)
+	if err := store.UpdateTorrentProgress(t); err != nil {
+		log.Printf("CRITICAL: Failed to save final 'Completed' status to database: %v", err)
+		return err
+	}
 	return nil
 }
 
@@ -398,10 +453,10 @@ func (t *Torrent) startDownloadWorker(peer peers.Peer, workQueue chan *pieceWork
 	}
 }
 
-func (t *Torrent) GetStatus() (string, int64, int) {
+func (t *Torrent) GetStatus() (string, int64, int, float64) {
 	t.Mu.RLock()
 	defer t.Mu.RUnlock()
-	return t.Status, t.BytesDownloaded, t.ActivePeers
+	return t.Status, t.BytesDownloaded, t.ActivePeers, t.DownloadSpeed
 }
 
 func (t *Torrent) StartStatusMonitor() {
@@ -410,7 +465,7 @@ func (t *Torrent) StartStatusMonitor() {
 		defer ticker.Stop()
 
 		for range ticker.C {
-			status, bytesDownloaded, activePeers := t.GetStatus()
+			status, bytesDownloaded, activePeers, _ := t.GetStatus()
 
 			var progress float64
 			if t.Length > 0 {
@@ -441,7 +496,7 @@ func (t *Torrent) DownloadTheFile(store StoreInterface) error {
 		outFile.Close() // Close the file on error
 		return fmt.Errorf("could not set file size: %w", err)
 	}
-
+	go t.startSpeedCalculator()
 	downloadErr := t.Download(store, outFile)
 
 	if closeErr := outFile.Close(); closeErr != nil {
