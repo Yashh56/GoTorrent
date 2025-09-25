@@ -1,14 +1,10 @@
 package main
 
 import (
-	"flag"
-	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"net/rpc"
-	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/Yashh56/GoTorrent/pkg/api"
@@ -16,35 +12,8 @@ import (
 )
 
 func main() {
-	var (
-		port   = flag.String("port", "5000", "Port to listen on")
-		dbPath = flag.String("db", "./torrents.db", "Path to SQLite database file")
-		help   = flag.Bool("help", false, "Show help message")
-	)
-	flag.Parse()
-
-	if *help {
-		fmt.Println("GoTorrent Daemon Server")
-		fmt.Println("=======================")
-		fmt.Println("Usage: daemon [options]")
-		fmt.Println("\nOptions:")
-		flag.PrintDefaults()
-		fmt.Println("\nExamples:")
-		fmt.Println("  daemon                    # Start on default port 12345")
-		fmt.Println("  daemon -port 9999        # Start on port 9999")
-		fmt.Println("  daemon -db /tmp/tor.db   # Use custom database location")
-		return
-	}
-
-	dbDir := filepath.Dir(*dbPath)
-	if err := os.MkdirAll(dbDir, 0755); err != nil {
-		log.Fatalf("Failed to create database directory: %v", err)
-	}
-
-	log.Printf("Initializing GoTorrent daemon...")
-	log.Printf("Database: %s", *dbPath)
-
-	server, err := daemon.NewServer(*dbPath)
+	dbPath := "gotorrent.db"
+	daemonServer, err := daemon.NewServer(dbPath)
 	if err != nil {
 		log.Fatalf("Failed to start daemon server: %v", err)
 	}
