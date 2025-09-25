@@ -4,3 +4,5 @@ testData/
 *.log
 *.env
 *.exe
+uploads
+*.mkv
