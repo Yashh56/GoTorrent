@@ -70,6 +70,7 @@ func (s *Server) setupRoutes() {
 	s.router.Post("/torrents/add", s.handleAddTorrent)
 	s.router.Post("/torrents/{infoHash}/pause", s.handlePauseTorrent)
 	s.router.Post("/torrents/{infoHash}/resume", s.handleResumeTorrent)
+	s.router.Delete("/torrents/{infoHash}", s.handleRemoveTorrent)
 	// WebSocket endpoints
 	s.router.Get("/ws", s.handleWebSocket)
 	s.router.Get("/ws/stats", s.handleStatsWebSocket)
@@ -311,6 +312,24 @@ func (s *Server) handleGetStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respondWithJSON(w, http.StatusOK, reply)
+}
+
+func (s *Server) handleRemoveTorrent(w http.ResponseWriter, r *http.Request) {
+	infohash := chi.URLParam(r, "infoHash")
+	deleteData := r.URL.Query().Get("deleteData") == "true"
+	args := daemon.RemoveTorrentArgs{
+		InfoHash:   infohash,
+		DeleteData: deleteData,
+	}
+	if err := s.daemon.RemoveTorrent(&args, &struct{}{}); err != nil {
+		respondWithError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	message := "Torrent removed successfully."
+	if deleteData {
+		message = "Torrent and its data removed successfully."
+	}
+	respondWithJSON(w, http.StatusOK, map[string]string{"message": message})
 }
 
 // --- JSON Response Helpers ---

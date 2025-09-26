@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +42,11 @@ type TorrentStatus struct {
 
 type ListTorrentsReply struct {
 	Torrents map[string]TorrentStatus
+}
+
+type RemoveTorrentArgs struct {
+	InfoHash   string
+	DeleteData bool
 }
 
 type Server struct {
@@ -144,22 +150,28 @@ func (s *Server) ResumeTorrent(args *PauseResumeArgs, reply *struct{}) error {
 	status, _, _, _ := torrentJob.GetStatus()
 	log.Printf("Attempting to resume '%s' (current status: %s)", torrentJob.Name, status)
 
-	if torrentJob.State == p2p.StatePaused && status == "Downloading" {
+	switch {
+	case status == "Paused":
+		// The worker is alive and waiting. Just send the resume signal.
+		log.Printf("Un-pausing active download for '%s'", torrentJob.Name)
 		torrentJob.Resume()
 		return nil
-	}
 
-	if status == "Stopped" || strings.HasPrefix(status, "Failed") {
-		log.Printf("Restarting download worker for '%s'", torrentJob.Name)
+	case status == "Stopped" || strings.HasPrefix(status, "Failed"):
+		// The worker is dead. We need to start a new one.
+		log.Printf("Restarting download worker for stopped/failed torrent '%s'", torrentJob.Name)
 		go torrentJob.DownloadTheFile(s.store)
 		return nil
-	}
 
-	if status == "Completed" {
+	case status == "Completed" || status == "Seeding":
 		return errors.New("torrent is already complete")
-	}
 
-	return fmt.Errorf("cannot resume torrent in its current state: %s", status)
+	case status == "Downloading":
+		return errors.New("torrent is already downloading")
+
+	default:
+		return fmt.Errorf("cannot resume torrent in its current state: %s", status)
+	}
 }
 
 func (s *Server) ListTorrents(args *struct{}, reply *ListTorrentsReply) error {
@@ -263,5 +275,36 @@ func (s *Server) GetGlobalStats(args *struct{}, reply *GlobalStats) error {
 	reply.ActivePeers = totalPeers
 	reply.TotalDownloaded = totalDownloaded
 
+	return nil
+}
+
+func (s *Server) RemoveTorrent(args *RemoveTorrentArgs, reply *struct{}) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	torrentJob, ok := s.torrents[args.InfoHash]
+	if !ok {
+		return errors.New("Torrent Not Found")
+	}
+	log.Printf("Stopping torrent: %s", torrentJob.Name)
+	torrentJob.Stop()
+
+	delete(s.torrents, args.InfoHash)
+
+	if err := s.store.RemoveTorrent(args.InfoHash); err != nil {
+		log.Printf("Warning: Failed to remove torrent from database : %v", err)
+	}
+
+	if args.DeleteData {
+		log.Printf("Deleting data for torrent: %s", torrentJob.Name)
+		err := os.Remove(torrentJob.Name)
+		if err != nil {
+			log.Printf("Warning: failed to delete file '%s': %v", torrentJob.Name, err)
+		} else {
+			log.Printf("Successfully deleted file: %s", torrentJob.Name)
+		}
+	}
+
+	log.Printf("Successfully remove torrent: %s", torrentJob.Name)
 	return nil
 }
