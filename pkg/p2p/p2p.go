@@ -24,6 +24,7 @@ const (
 	StateDownloading
 	StateSeeding
 	StateFailed
+	StateStopping
 )
 
 type Torrent struct {
@@ -171,6 +172,12 @@ func (t *Torrent) Resume() {
 	}
 }
 
+func (t *Torrent) Stop() {
+	if t.stateCh != nil {
+		t.stateCh <- StateStopping
+	}
+}
+
 func (t *Torrent) startSpeedCalculator() {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
@@ -280,6 +287,10 @@ func (t *Torrent) Download(store StoreInterface, file *os.File) error {
 	for donePieces < totalPieces && activeWorkers > 0 {
 		select {
 		case newState := <-t.stateCh:
+			if newState == StateStopping {
+				log.Printf("Stopping Download For: %s", t.Name)
+				return nil
+			}
 			if newState == StatePaused && !isPaused {
 				t.Mu.Lock()
 				t.Status = "Paused"
@@ -314,13 +325,13 @@ func (t *Torrent) Download(store StoreInterface, file *os.File) error {
 				donePieces++
 			}
 			t.Mu.Unlock()
+			percent := float64(t.BytesDownloaded) / float64(t.Length) * 100
+			log.Printf("(%.2f%%) Downloaded piece #%d / %d for '%s'", percent, donePieces, totalPieces, t.Name)
+
 			select {
 			case progressUpdates <- struct{}{}:
 			default:
 			}
-			percent := float64(t.BytesDownloaded) / float64(t.Length) * 100
-			log.Printf("(%0.2f%%) Downloaded piece #%d", percent, res.index)
-
 		case <-done:
 			activeWorkers--
 			t.Mu.Lock()
@@ -379,12 +390,12 @@ func (t *Torrent) startDownloadWorker(peer peers.Peer, workQueue chan *pieceWork
 
 	c, err := client.New(peer, t.PeerID, t.InfoHash)
 	if err != nil {
-		log.Printf("Handshake failed with %s: %v", peer.IP, err)
+		log.Printf("Worker failed to connect to peer %s: %v", peer.IP, err)
 		return
 	}
 	defer c.Conn.Close()
 
-	log.Printf("Worker started for peer %s", peer.IP)
+	log.Printf("Worker connected to %s, waiting for initial messages...", peer.IP)
 
 	c.SendUnchoke()
 	c.SendInterested()
@@ -393,7 +404,7 @@ func (t *Torrent) startDownloadWorker(peer peers.Peer, workQueue chan *pieceWork
 		select {
 		case pw, ok := <-workQueue:
 			if !ok {
-				log.Printf("Work queue closed, worker for %s exiting", peer.IP)
+				// log.Printf("Work queue closed, worker for %s exiting", peer.IP)
 				return
 			}
 
@@ -402,7 +413,7 @@ func (t *Torrent) startDownloadWorker(peer peers.Peer, workQueue chan *pieceWork
 			t.Mu.RUnlock()
 
 			if alreadyHave {
-				log.Printf("Piece #%d already completed, skipping", pw.index)
+				// log.Printf("Piece #%d already completed, skipping", pw.index)
 				continue
 			}
 
@@ -417,7 +428,7 @@ func (t *Torrent) startDownloadWorker(peer peers.Peer, workQueue chan *pieceWork
 
 			buf, err := attemptDownloadPiece(c, pw)
 			if err != nil {
-				log.Printf("Failed to download piece #%d from %s: %v", pw.index, peer.IP, err)
+				log.Printf("Worker for %s failed to download piece #%d: %v", peer.IP, pw.index, err)
 				select {
 				case workQueue <- pw:
 				case <-time.After(1 * time.Second):
@@ -427,7 +438,7 @@ func (t *Torrent) startDownloadWorker(peer peers.Peer, workQueue chan *pieceWork
 
 			err = checkIntegrity(pw, buf)
 			if err != nil {
-				log.Printf("Piece #%d failed integrity check from %s", pw.index, peer.IP)
+				log.Printf("Worker for %s failed integrity check for piece #%d", peer.IP, pw.index)
 				// Put work back and continue
 				select {
 				case workQueue <- pw:
@@ -440,9 +451,9 @@ func (t *Torrent) startDownloadWorker(peer peers.Peer, workQueue chan *pieceWork
 
 			select {
 			case results <- &pieceResult{pw.index, buf}:
-				log.Printf("Successfully downloaded piece #%d from %s (%d bytes)", pw.index, peer.IP, len(buf))
+				// log.Printf("Successfully downloaded piece #%d from %s (%d bytes)", pw.index, peer.IP, len(buf))
 			case <-time.After(5 * time.Second):
-				log.Printf("Timeout sending result for piece #%d from %s", pw.index, peer.IP)
+				log.Printf("Worker for %s timed out sending result for piece #%d", peer.IP, pw.index)
 				return
 			}
 

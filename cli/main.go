@@ -150,7 +150,10 @@ func handleRemove(client *rpc.Client, args []string) {
 	}
 
 	infoHash := args[0]
-	rpcArgs := &daemon.PauseResumeArgs{InfoHash: infoHash} // Reuse same struct
+	rpcArgs := &daemon.RemoveTorrentArgs{
+		InfoHash:   infoHash,
+		DeleteData: true,
+	}
 
 	err := client.Call("Server.RemoveTorrent", rpcArgs, &struct{}{})
 	if err != nil {
