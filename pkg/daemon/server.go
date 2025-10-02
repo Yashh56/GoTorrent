@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"strings"
 	"sync"
 	"time"
+
+	dht "github.com/anacrolix/dht"
 
 	"github.com/Yashh56/GoTorrent/pkg/p2p"
 	"github.com/Yashh56/GoTorrent/pkg/peers"
@@ -38,6 +41,7 @@ type TorrentStatus struct {
 	DownloadSpeed   float64
 	UploadSpeed     float64
 	Updated_at      time.Time
+	ETA             int
 }
 
 type ListTorrentsReply struct {
@@ -53,6 +57,7 @@ type Server struct {
 	torrents map[string]*p2p.Torrent
 	store    *Store
 	mu       sync.Mutex
+	dht      *dht.Server
 }
 
 type GlobalStats struct {
@@ -69,8 +74,31 @@ func NewServer(dbPath string) (*Server, error) {
 		return nil, fmt.Errorf("failed to initialize database: %w", err)
 	}
 
+	// Create a UDP connection for DHT
+	conn, err := net.ListenPacket("udp", ":0") // ":0" means random available port
+	if err != nil {
+		return nil, fmt.Errorf("failed to create UDP connection for DHT: %w", err)
+	}
+
+	// Configure DHT server with proper settings
+	dhtConfig := dht.ServerConfig{
+		Conn:          conn,
+		StartingNodes: dht.GlobalBootstrapAddrs,
+	}
+
+	dhtServer, err := dht.NewServer(&dhtConfig)
+	if err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("failed to create DHT server: %w", err)
+	}
+
+	// Log the actual port being used
+	addr := conn.LocalAddr().(*net.UDPAddr)
+	log.Printf("DHT server started on port %d and bootstrapping to network.", addr.Port)
+
 	loadedTorrents, err := store.LoadTorrents()
 	if err != nil {
+		dhtServer.Close()
 		return nil, fmt.Errorf("failed to load torrents from database: %w", err)
 	}
 	log.Printf("Loaded %d torrents from the database.", len(loadedTorrents))
@@ -78,20 +106,29 @@ func NewServer(dbPath string) (*Server, error) {
 	server := &Server{
 		torrents: loadedTorrents,
 		store:    store,
+		dht:      dhtServer,
 	}
 
 	return server, nil
 }
 
-// AddTorrent is the RPC method that the client will call to add a new download.
 func (s *Server) AddTorrent(args *AddTorrentArgs, reply *AddTorrentReply) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	log.Printf("Daemon: Received request to add torrent: %s", args.PathOrMagnet)
 
-	tf, err := torrent.Open(args.PathOrMagnet)
-	if err != nil {
-		return fmt.Errorf("failed to open torrent file: %w", err)
+	var tf torrent.TorrentFile
+	var err error
+	isMagnet := strings.HasPrefix(args.PathOrMagnet, "magnet:")
+
+	if isMagnet {
+		// Future Implementation
+		return errors.New("magnet links not yet supported")
+	} else {
+		tf, err = torrent.Open(args.PathOrMagnet)
+		if err != nil {
+			return fmt.Errorf("failed to process input: %w", err)
+		}
 	}
 
 	infoHashStr := fmt.Sprintf("%x", tf.InfoHash)
@@ -106,12 +143,65 @@ func (s *Server) AddTorrent(args *AddTorrentArgs, reply *AddTorrentReply) error 
 	}
 
 	var initialPeers []peers.Peer
+	peerMap := make(map[string]bool)
+
+	// 1. Try the tracker first.
 	if tf.Announce != "" {
-		initialPeers, err = torrent.RequestPeers(&tf, ourPeerID)
-		if err != nil {
-			log.Printf("Warning: could not get peers from tracker: %v. Continuing...", err)
+		log.Printf("Querying tracker: %s...", tf.Announce)
+		trackerPeers, err := torrent.RequestPeers(&tf, ourPeerID)
+		if err == nil {
+			for _, p := range trackerPeers {
+				// FIXED: Use peer.String() for proper deduplication (IP:Port)
+				if !peerMap[p.IP.String()] {
+					initialPeers = append(initialPeers, p)
+					peerMap[p.IP.String()] = true
+				}
+			}
+			log.Printf("Found %d peers from tracker", len(trackerPeers))
+		} else {
+			log.Printf("Tracker query failed: %v", err)
 		}
 	}
+
+	// 2. Query the DHT network with timeout.
+	log.Printf("Querying DHT for peers for infohash: %x", tf.InfoHash)
+	announce, err := s.dht.Announce(tf.InfoHash, 0, true)
+	if err != nil {
+		log.Printf("DHT announce error: %v", err)
+	} else {
+		timeout := time.After(15 * time.Second)
+		dhtPeerCount := 0
+	DHTLookupLoop:
+		for {
+			select {
+			case dhtPeer, ok := <-announce.Peers:
+				// FIXED: Check if channel is closed
+				if !ok {
+					log.Printf("DHT peers channel closed")
+					break DHTLookupLoop
+				}
+
+				// FIXED: Correct field access for anacrolix/dht
+				peer := peers.Peer{
+					IP:   dhtPeer.Addr.IP,
+					Port: uint16(dhtPeer.Addr.Port),
+				}
+
+				// FIXED: Use peer.String() for proper deduplication
+				if !peerMap[peer.IP.String()] {
+					initialPeers = append(initialPeers, peer)
+					peerMap[peer.IP.String()] = true
+					dhtPeerCount++
+				}
+			case <-timeout:
+				log.Printf("DHT lookup timeout, found %d peers", dhtPeerCount)
+				break DHTLookupLoop
+			}
+		}
+		announce.Close() // Clean up the announce
+	}
+
+	log.Printf("Found a total of %d unique peers from all sources.", len(initialPeers))
 
 	torrentJob := &p2p.Torrent{
 		Peers:       initialPeers,
@@ -129,7 +219,12 @@ func (s *Server) AddTorrent(args *AddTorrentArgs, reply *AddTorrentReply) error 
 	}
 	s.torrents[infoHashStr] = torrentJob
 
-	go torrentJob.DownloadTheFile(s.store)
+	go func() {
+		if isMagnet {
+			// (Your metadata fetching logic goes here)
+		}
+		torrentJob.DownloadTheFile(s.store)
+	}()
 	log.Printf("Daemon: Started new download for '%s'", torrentJob.Name)
 
 	reply.InfoHash = infoHashStr
@@ -181,6 +276,13 @@ func (s *Server) ListTorrents(args *struct{}, reply *ListTorrentsReply) error {
 	reply.Torrents = make(map[string]TorrentStatus)
 	for infoHashStr, torrentJob := range s.torrents {
 		status, downloaded, peers, speed := torrentJob.GetStatus()
+		var etaSeconds int
+		if speed > 0 && torrentJob.Length > 0 {
+			remainingBytes := torrentJob.Length - int(downloaded)
+			if remainingBytes > 0 {
+				etaSeconds = int(float64(remainingBytes) / speed)
+			}
+		}
 		reply.Torrents[infoHashStr] = TorrentStatus{
 			Name:            torrentJob.Name,
 			InfoHash:        infoHashStr,
@@ -189,6 +291,7 @@ func (s *Server) ListTorrents(args *struct{}, reply *ListTorrentsReply) error {
 			ActivePeers:     peers,
 			Status:          status,
 			DownloadSpeed:   speed,
+			ETA:             etaSeconds,
 		}
 	}
 	return nil
