@@ -27,8 +27,9 @@ type bencodeInfo struct {
 }
 
 type bencodeTorrent struct {
-	Announce string      `bencode:"announce"`
-	Info     bencodeInfo `bencode:"info"`
+	Announce     string      `bencode:"announce"`
+	AnnounceList [][]string  `bencode:"announce-list"` // <- new
+	Info         bencodeInfo `bencode:"info"`
 }
 
 func (i *bencodeInfo) hash() ([20]byte, error) {
@@ -66,13 +67,28 @@ func (bto *bencodeTorrent) toTorrentFile() (TorrentFile, error) {
 	if err != nil {
 		return TorrentFile{}, err
 	}
+
+	// flatten announce-list
+	trackers := []string{}
+	if bto.Announce != "" {
+		trackers = append(trackers, bto.Announce)
+	}
+	for _, tier := range bto.AnnounceList {
+		for _, tr := range tier {
+			if tr != "" {
+				trackers = append(trackers, tr)
+			}
+		}
+	}
+
 	t := TorrentFile{
-		Announce:    bto.Announce,
-		InfoHash:    infoHash,
-		PieceHashes: pieceHashes,
-		PieceLength: bto.Info.PieceLength,
-		Length:      bto.Info.Length,
-		Name:        bto.Info.Name,
+		Announce:     bto.Announce,
+		AnnounceList: trackers,
+		InfoHash:     infoHash,
+		PieceHashes:  pieceHashes,
+		PieceLength:  bto.Info.PieceLength,
+		Length:       bto.Info.Length,
+		Name:         bto.Info.Name,
 	}
 	return t, nil
 }
@@ -91,6 +107,10 @@ func Open(path string) (TorrentFile, error) {
 	}
 	fmt.Println("Torrent Info:")
 	fmt.Println("  Announce:", bto.Announce)
+	fmt.Println("Announces lists : ")
+	for i := range bto.AnnounceList {
+		fmt.Println(i)
+	}
 	fmt.Println("  Name:", bto.Info.Name)
 	fmt.Println("  Length:", bto.Info.Length)
 	fmt.Println("  Piece length:", bto.Info.PieceLength)

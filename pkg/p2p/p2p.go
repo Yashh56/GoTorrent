@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -45,6 +46,7 @@ type Torrent struct {
 	lastBytesDownloaded int64
 	DownloadSpeed       float64
 	OurBitfield         bitfield.Bitfield
+	DownloadPath        string
 }
 
 type pieceWork struct {
@@ -498,7 +500,10 @@ func (t *Torrent) StartStatusMonitor() {
 
 func (t *Torrent) DownloadTheFile(store StoreInterface) error {
 
-	outFile, err := os.OpenFile(t.Name, os.O_RDWR|os.O_CREATE, 0666)
+	filePath := filepath.Join(t.DownloadPath, t.Name)
+	log.Printf("Preparing to download file to: %s", filePath)
+
+	outFile, err := os.OpenFile(filePath, os.O_RDWR|os.O_CREATE, 0666)
 	if err != nil {
 		return fmt.Errorf("could not open output file: %w", err)
 	}

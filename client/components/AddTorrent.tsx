@@ -23,7 +23,6 @@ import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import axios from 'axios';
-import { set } from 'date-fns';
 interface Feedback {
   type: 'success' | 'error' | 'info';
   message: string;
@@ -45,13 +44,9 @@ export default function AddTorrent() {
   const [recentTorrents, setRecentTorrents] = useState<RecentTorrent[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [totalTorrents, setTotalTorrents] = useState(0);
-  // Sample stats - replace with real data
-  const stats = {
-    totalTorrents: 15,
-    activeDownloads: 3,
-    totalSize: "127.4 GB",
-    downloadSpeed: "2.3 MB/s",
-  };
+  const [activeDownloads, setActiveDownloads] = useState(0);
+  const [totalSize, setTotalSize] = useState(0);
+  const [downloadSpeed, setDownloadSpeed] = useState(0);
 
   const addTorrent = async (payload: FormData | { PathOrMagnet: string }) => {
     setIsLoading(true);
@@ -67,13 +62,11 @@ export default function AddTorrent() {
 
       const response = await axios.post('http://localhost:8080/torrents/add', payload, config);
 
-      // Mock success response
-      const mockResponse = { data: { Name: selectedFile?.name || "Sample Torrent" } };
-
       setFeedback({
         type: 'success',
-        message: `Successfully added torrent: ${mockResponse.data.Name}`
+        message: `Successfully added torrent: ${response.data.Name || selectedFile?.name || "Unknown Torrent"}`
       });
+
 
       // Reset form
       setMagnetLink('');
@@ -165,8 +158,11 @@ export default function AddTorrent() {
     const getRecentTorrents = async () => {
       try {
         const res = await axios.get('http://localhost:8080/torrents/recent');
+        const res2 = await axios.get('http://localhost:8080/quick-stats');
         setRecentTorrents(res.data);
-        console.log(res.data)
+        setActiveDownloads(res2.data.activeDownloads);
+        setTotalSize(res2.data.totalDownloaded);
+        setDownloadSpeed(res2.data.totalDownloadSpeed);
         setTotalTorrents(res.data.length);
       } catch (error) {
         console.log(error)
@@ -314,7 +310,7 @@ export default function AddTorrent() {
                     </div>
                   </TabsContent>
 
-                 
+
                 </Tabs>
 
                 {/* Feedback Display */}
@@ -351,18 +347,18 @@ export default function AddTorrent() {
                   </div>
                   <div className="bg-gray-800/50 rounded-xl p-3 text-center">
                     <ArrowDown className="h-6 w-6 text-green-400 mx-auto mb-1" />
-                    <p className="text-2xl font-bold text-white">{stats.activeDownloads}</p>
+                    <p className="text-2xl font-bold text-white">{activeDownloads}</p>
                     <p className="text-xs text-gray-400">Active</p>
                   </div>
                 </div>
                 <div className="space-y-2">
                   <div className="flex justify-between items-center">
                     <span className="text-gray-400 text-sm">Size</span>
-                    <span className="text-white font-semibold">{stats.totalSize}</span>
+                    <span className="text-white font-semibold">{totalSize > 0 ? formatBytes(totalSize) : 0}</span>
                   </div>
                   <div className="flex justify-between items-center">
                     <span className="text-gray-400 text-sm">↓ Speed</span>
-                    <span className="text-green-400 font-semibold">{stats.downloadSpeed}</span>
+                    <span className="text-green-400 font-semibold">{downloadSpeed > 0 ? formatBytes(downloadSpeed) : 0} MB/s</span>
                   </div>
                 </div>
               </CardContent>
@@ -405,18 +401,12 @@ export default function AddTorrent() {
                 <Button
                   variant="outline"
                   className="w-full justify-start border-gray-600 hover:bg-gray-700"
-                  onClick={() => window.open('/torrents', '_blank')}
+                  onClick={() => window.open('/', '_blank')}
                 >
                   <HardDrive className="h-4 w-4 mr-2" />
                   View All Torrents
                 </Button>
-                <Button
-                  variant="outline"
-                  className="w-full justify-start border-gray-600 hover:bg-gray-700"
-                >
-                  <Users className="h-4 w-4 mr-2" />
-                  Peer Settings
-                </Button>
+
               </CardContent>
             </Card>
           </div>

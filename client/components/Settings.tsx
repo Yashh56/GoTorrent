@@ -12,11 +12,10 @@ import {
   FolderOpen,
   Database,
   Zap,
-  SettingsIcon,
-  Users,
+  Settings as SettingsIcon,
   HardDrive,
-  Shield,
-  Bell
+  Bell,
+  Computer
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -24,19 +23,12 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useSettings } from '@/context/settingsContext';
+import axios from 'axios';
+import { Dialog } from './Dialog';
+import { toast } from 'sonner';
 
 interface Settings {
   downloadPath: string;
-  maxDownloadSpeed: number;
-  maxUploadSpeed: number;
-  maxActiveTorrents: number;
-  maxActiveDownloads: number;
-  port: number;
-  enableDHT: boolean;
-  enablePEX: boolean;
-  enableEncryption: boolean;
-  autoStartTorrents: boolean;
-  minimizeToTray: boolean;
 }
 
 interface Feedback {
@@ -44,36 +36,55 @@ interface Feedback {
   message: string;
 }
 
-export default function Settings() {
-  const [settings, setSettings] = useState<Settings>({
-    downloadPath: '/home/user/Downloads',
-    maxDownloadSpeed: 0,
-    maxUploadSpeed: 1000,
-    maxActiveTorrents: 10,
-    maxActiveDownloads: 5,
-    port: 6881,
-    enableDHT: true,
-    enablePEX: true,
-    enableEncryption: true,
-    autoStartTorrents: true,
-    minimizeToTray: false
-  });
+const API_BASE_URL = 'http://localhost:8080';
 
+export default function Settings() {
+  const [settings, setSettings] = useState<Settings>({ downloadPath: '' });
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [isFetching, setIsFetching] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // Get notification settings from context
+  const [totalDownloaded, setTotalDownloaded] = useState(0);
+  const [torrentsInHistory, setTorrentsInHistory] = useState(0);
+  const [dhtEnabled, setDhtEnabled] = useState(true);
   const settingsContext = useSettings();
   const notificationsEnabled = settingsContext?.notificationsEnabled ?? true;
   const setNotificationsEnabled = settingsContext?.setNotificationsEnabled;
 
-  // Request notification permission when enabling
+  const showFeedback = (type: Feedback['type'], message: string) => {
+    setFeedback({ type, message });
+    setTimeout(() => setFeedback(null), 5000);
+  };
+
+  // Fetch current download path on mount
+  useEffect(() => {
+    const fetchSettings = async () => {
+      try {
+        const response = await axios.get<{ Path: string }>(`${API_BASE_URL}/settings/download-path`);
+        console.log(response)
+        const res = await axios.get<{ totalDownloaded: number; totalRows: number }>(`${API_BASE_URL}/quick-stats`);
+        console.log(res.data)
+        const res3 = await axios.get<{ Enabled: boolean }>(`${API_BASE_URL}/settings/dht`);
+        console.log(res3.data)
+        setTotalDownloaded(res.data.totalDownloaded);
+        setTorrentsInHistory(res.data.totalRows);
+        setSettings({ downloadPath: response.data.Path });
+        setDhtEnabled(res3.data.Enabled);
+      } catch (error) {
+        console.error('Failed to fetch settings:', error);
+        showFeedback('error', 'Could not load current settings from the server.');
+      } finally {
+        setIsFetching(false);
+      }
+    };
+    fetchSettings();
+  }, []);
+
+  // Handle notification toggle
   const handleToggleNotifications = async () => {
     if (!setNotificationsEnabled) return;
 
     if (!notificationsEnabled) {
-      // Enabling - request permission
       if ('Notification' in window) {
         const permission = await Notification.requestPermission();
         if (permission === 'granted') {
@@ -86,85 +97,112 @@ export default function Settings() {
         showFeedback('error', 'This browser does not support notifications.');
       }
     } else {
-      // Disabling
       setNotificationsEnabled(false);
       showFeedback('info', 'Notifications disabled.');
     }
   };
 
-  const stats = {
-    totalDownloaded: '2.4 TB',
-    totalUploaded: '1.8 TB',
-    sessionDownloaded: '156.7 GB',
-    sessionUploaded: '89.3 GB',
-    torrentsInHistory: 247,
-    diskCacheSize: '64 MB'
-  };
 
-  const showFeedback = (type: Feedback['type'], message: string) => {
-    setFeedback({ type, message });
-    setTimeout(() => setFeedback(null), 5000);
-  };
 
-  const handleSaveSettings = async () => {
-    setIsLoading(true);
-    try {
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      // await axios.post('/api/settings', settings);
-      showFeedback('success', 'Settings saved successfully!');
-    } catch (error) {
-      showFeedback('error', 'Failed to save settings. Please try again.');
-    } finally {
-      setIsLoading(false);
+  const handleFolderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (files && files.length > 0) {
+      // Get the path from the first file's webkitRelativePath or path
+      const file = files[0];
+      let folderPath = '';
+
+      // Try to extract folder path
+      if ('webkitRelativePath' in file && file.webkitRelativePath) {
+        const parts = file.webkitRelativePath.split('/');
+        folderPath = parts.slice(0, -1).join('/');
+      } else if ('path' in file) {
+        folderPath = (file as any).path;
+      }
+
+      if (folderPath) {
+        setSettings(prev => ({ ...prev, downloadPath: folderPath }));
+        showFeedback('info', `Download folder selected: ${folderPath}`);
+      } else {
+        showFeedback('info', 'Please enter the folder path manually or use the text input.');
+      }
     }
   };
 
+  // Handle clear history
   const handleClearHistory = async () => {
-    if (!confirm('Are you sure you want to clear all torrent history? This action cannot be undone.')) {
-      return;
-    }
-
     setIsLoading(true);
     try {
-      await new Promise(resolve => setTimeout(resolve, 1500));
+      await axios.delete(`${API_BASE_URL}/history/clear`);
       showFeedback('success', 'Torrent history cleared successfully!');
-    } catch (error) {
-      showFeedback('error', 'Failed to clear history. Please try again.');
+      toast.success('All torrent history has been cleared.');
+    } catch (error: any) {
+      const errorMessage = error.response?.data?.error || 'Failed to clear history. Please try again.';
+      showFeedback('error', errorMessage);
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleSelectFolder = () => {
-    const mockPath = '/home/user/NewDownloads';
-    setSettings(prev => ({ ...prev, downloadPath: mockPath }));
-    showFeedback('info', `Download folder updated to: ${mockPath}`);
+  // Handle reset settings
+  const handleResetSettings = async () => {
+    setIsLoading(true);
+    try {
+      await axios.post(`${API_BASE_URL}/settings/reset`);
+      // Fetch updated settings after reset
+      const response = await axios.get<{ path: string }>(`${API_BASE_URL}/settings/download-path`);
+      setSettings({ downloadPath: response.data.path });
+      showFeedback('success', 'Settings reset to defaults!');
+      toast.success('Settings have been reset to default values.');
+    } catch (error: any) {
+      const errorMessage = error.response?.data?.error || 'Failed to reset settings. Please try again.';
+      showFeedback('error', errorMessage);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
-  const handleResetSettings = () => {
-    if (!confirm('Reset all settings to default values?')) {
+  // Handle save settings
+  const handleSaveSettings = async () => {
+    if (!settings.downloadPath.trim()) {
+      showFeedback('error', 'Download path cannot be empty.');
       return;
     }
 
-    setSettings({
-      downloadPath: '/home/user/Downloads',
-      maxDownloadSpeed: 0,
-      maxUploadSpeed: 1000,
-      maxActiveTorrents: 10,
-      maxActiveDownloads: 5,
-      port: 6881,
-      enableDHT: true,
-      enablePEX: true,
-      enableEncryption: true,
-      autoStartTorrents: true,
-      minimizeToTray: false
-    });
-
-    showFeedback('success', 'Settings reset to defaults!');
+    setIsLoading(true);
+    try {
+      await axios.post(`${API_BASE_URL}/settings/download-path`, {
+        path: settings.downloadPath,
+      });
+      showFeedback('success', 'Download path saved successfully!');
+    } catch (error: any) {
+      const errorMessage = error.response?.data?.error || 'Failed to save settings. Please try again.';
+      showFeedback('error', errorMessage);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
-  const updateSetting = <K extends keyof Settings>(key: K, value: Settings[K]) => {
-    setSettings(prev => ({ ...prev, [key]: value }));
+  const handleDHTToggle = async () => {
+    setIsLoading(true);
+    try {
+      const res = await axios.post(`${API_BASE_URL}/settings/dht`, {
+        Enabled: !dhtEnabled,
+      });
+      setDhtEnabled(!dhtEnabled);
+      showFeedback('success', `DHT Network ${!dhtEnabled ? 'enabled' : 'disabled'} successfully!`);
+    } catch (error: any) {
+      const errorMessage = error.response?.data?.error || 'Failed to update DHT setting. Please try again.';
+      showFeedback('error', errorMessage);
+    }
+  }
+
+  const formatBytes = (bytes: number, decimals = 2) => {
+    if (bytes === 0) return '0 B';
+    const k = 1024;
+    const dm = decimals < 0 ? 0 : decimals;
+    const sizes = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
   };
 
   return (
@@ -179,10 +217,10 @@ export default function Settings() {
 
         {feedback && (
           <div className={`max-w-4xl mx-auto p-4 rounded-xl flex items-center gap-3 text-sm font-medium transition-all duration-300 ${feedback.type === 'success'
-              ? 'bg-green-500/20 text-green-300 border border-green-500/30'
-              : feedback.type === 'error'
-                ? 'bg-red-500/20 text-red-300 border border-red-500/30'
-                : 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
+            ? 'bg-green-500/20 text-green-300 border border-green-500/30'
+            : feedback.type === 'error'
+              ? 'bg-red-500/20 text-red-300 border border-red-500/30'
+              : 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
             }`}>
             {feedback.type === 'success' && <CheckCircle className="h-5 w-5" />}
             {feedback.type === 'error' && <AlertTriangle className="h-5 w-5" />}
@@ -224,21 +262,41 @@ export default function Settings() {
                         </Label>
                         <div className="flex gap-3">
                           <Input
-                            value={settings.downloadPath}
-                            onChange={(e) => updateSetting('downloadPath', e.target.value)}
+                            value={isFetching ? 'Loading...' : settings.downloadPath}
+                            onChange={(e) => setSettings(prev => ({ ...prev, downloadPath: e.target.value }))}
+                            disabled={isFetching}
                             className="flex-1 bg-gray-800/50 border-gray-600 text-white"
                             placeholder="/path/to/downloads"
                           />
-                          <Button
-                            onClick={handleSelectFolder}
-                            variant="outline"
-                            className="border-gray-600 text-gray-300 hover:bg-gray-700 hover:text-white"
-                          >
-                            <FolderOpen className="h-4 w-4 mr-2" />
-                            Browse
-                          </Button>
+                          <input
+                            ref={fileInputRef}
+                            type="file"
+                            /* @ts-ignore */
+                            webkitdirectory=""
+                            directory=""
+                            multiple
+                            onChange={handleFolderChange}
+                            className="hidden"
+                          />
                         </div>
                         <p className="text-sm text-gray-400">Choose where completed downloads will be saved</p>
+                        <Button
+                          onClick={handleSaveSettings}
+                          disabled={isLoading || isFetching || !settings?.downloadPath?.trim()}
+                          className="bg-gradient-to-r from-blue-500 to-purple-500 hover:from-blue-600 hover:to-purple-600"
+                        >
+                          {isLoading ? (
+                            <>
+                              <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+                              Saving...
+                            </>
+                          ) : (
+                            <>
+                              <Save className="h-4 w-4 mr-2" />
+                              Save Download Path
+                            </>
+                          )}
+                        </Button>
                       </div>
 
                       <div className="space-y-3">
@@ -277,7 +335,6 @@ export default function Settings() {
                           {notificationsEnabled &&
                             typeof window !== "undefined" &&
                             "Notification" in window &&
-                            typeof Notification !== "undefined" &&
                             Notification.permission === "denied" && (
                               <div className="p-3 bg-red-900/20 border border-red-500/50 rounded-lg">
                                 <p className="text-sm text-red-400">
@@ -285,14 +342,51 @@ export default function Settings() {
                                 </p>
                               </div>
                             )}
+                        </div>
+                      </div>
+                      <div className="space-y-3">
+                        <Label className="text-gray-300 text-lg font-medium flex items-center gap-2">
+                          <Computer className="h-5 w-5 text-yellow-400" />
+                          DHT Network
+                        </Label>
+                        <div className="space-y-4">
+                          <div className="flex items-center justify-between p-4 bg-gray-800/30 rounded-xl border border-gray-700/50">
+                            <div>
+                              <p className="text-white font-medium">Enable DHT Network</p>
+                              <p className="text-sm text-gray-400">Allow the app to use the DHT network for improved peer discovery</p>
+                            </div>
+                            <Button
+                              onClick={handleDHTToggle}
+                              variant={dhtEnabled ? "default" : "outline"}
+                              size="sm"
+                              className={
+                                dhtEnabled
+                                  ? "bg-blue-600 hover:bg-blue-700"
+                                  : "border-gray-600 hover:bg-gray-700"
+                              }
+                            >
+                              {dhtEnabled ? "Enabled" : "Disabled"}
+                            </Button>
+                          </div>
 
-                          {/* {notificationsEnabled && 'Notification' in window && Notification.permission === 'denied' && (
-                            <div className="p-3 bg-red-900/20 border border-red-500/50 rounded-lg">
-                              <p className="text-sm text-red-400">
-                                Notifications are blocked. Please enable them in your browser settings.
+                          {!notificationsEnabled && (
+                            <div className="p-3 bg-gray-700/30 border border-gray-600/50 rounded-lg">
+                              <p className="text-sm text-gray-400">
+                                Enable notifications to receive alerts when downloads complete
                               </p>
                             </div>
-                          )} */}
+                          )}
+
+                          {notificationsEnabled &&
+                            typeof window !== "undefined" &&
+                            "Notification" in window &&
+                            Notification.permission === "denied" && (
+                              <div className="p-3 bg-red-900/20 border border-red-500/50 rounded-lg">
+                                <p className="text-sm text-red-400">
+                                  Notifications are blocked. Please enable them in your browser settings.
+                                </p>
+                              </div>
+                            )}
                         </div>
                       </div>
                     </div>
@@ -317,23 +411,15 @@ export default function Settings() {
                               </p>
                             </div>
                           </div>
-                          <Button
-                            onClick={handleClearHistory}
-                            disabled={isLoading}
-                            className="bg-red-600 hover:bg-red-700 text-white border-0"
-                          >
-                            {isLoading ? (
-                              <>
-                                <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
-                                Clearing History...
-                              </>
-                            ) : (
-                              <>
-                                <Trash2 className="h-4 w-4 mr-2" />
-                                Clear All History
-                              </>
-                            )}
-                          </Button>
+                          <Dialog
+                            title="Confirm Clear History"
+                            description="Are you sure you want to clear all torrent history? This action cannot be undone."
+                            triggerText='Clear All History'
+                            triggerAction={handleClearHistory}
+                            actionText='Clear'
+                            cancelText='Cancel'
+                            triggerVariant='destructive'
+                          />
                         </div>
                       </div>
 
@@ -354,20 +440,20 @@ export default function Settings() {
                               </p>
                             </div>
                           </div>
-                          <Button
-                            onClick={handleResetSettings}
-                            variant="outline"
-                            className="border-yellow-600 text-yellow-400 hover:bg-yellow-900/20"
-                          >
-                            <RefreshCw className="h-4 w-4 mr-2" />
-                            Reset to Defaults
-                          </Button>
+                          <Dialog
+                            title="Confirm Reset Settings"
+                            description="Are you sure you want to reset all settings to default values? This action cannot be undone."
+                            triggerText='Reset Settings'
+                            triggerAction={handleResetSettings}
+                            actionText='Reset'
+                            cancelText='Cancel'
+                            triggerVariant='destructive'
+                          />
                         </div>
                       </div>
                     </div>
                   </TabsContent>
                 </Tabs>
-
               </CardContent>
             </Card>
           </div>
@@ -381,15 +467,11 @@ export default function Settings() {
                 <div className="space-y-3">
                   <div className="flex justify-between items-center">
                     <span className="text-gray-400 text-sm">Total Downloaded</span>
-                    <span className="text-blue-400 font-semibold">{stats.totalDownloaded}</span>
-                  </div>
-                  <div className="flex justify-between items-center">
-                    <span className="text-gray-400 text-sm">Total Uploaded</span>
-                    <span className="text-green-400 font-semibold">{stats.totalUploaded}</span>
+                    <span className="text-blue-400 font-semibold">{formatBytes(totalDownloaded)}</span>
                   </div>
                   <div className="flex justify-between items-center">
                     <span className="text-gray-400 text-sm">Torrents in History</span>
-                    <span className="text-purple-400 font-semibold">{stats.torrentsInHistory}</span>
+                    <span className="text-purple-400 font-semibold">{torrentsInHistory}</span>
                   </div>
                 </div>
               </CardContent>
