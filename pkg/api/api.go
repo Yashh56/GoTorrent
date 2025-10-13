@@ -27,6 +27,13 @@ type Server struct {
 	mu           sync.Mutex
 	statsMu      sync.Mutex
 }
+type Broadcaster interface {
+	BroadcastProgress()
+}
+
+func (s *Server) SetDaemon(d *daemon.Server) {
+	s.daemon = d
+}
 
 // NewServer creates and configures a new API server.
 func NewServer(d *daemon.Server) *Server {
@@ -71,6 +78,13 @@ func (s *Server) setupRoutes() {
 	s.router.Post("/torrents/{infoHash}/pause", s.handlePauseTorrent)
 	s.router.Post("/torrents/{infoHash}/resume", s.handleResumeTorrent)
 	s.router.Delete("/torrents/{infoHash}", s.handleRemoveTorrent)
+	s.router.Post("/settings/download-path", s.handleSetDownloadPath)
+	s.router.Get("/settings/download-path", s.handleGetDownloadPath)
+	s.router.Get("/quick-stats", s.handleGetQuickStats)
+	s.router.Post("/history/clear", s.handleClearHistory)
+	s.router.Post("/settings/reset", s.handleResetSettings)
+	s.router.Get("/settings/dht", s.handleGetDHTEnabled)
+	s.router.Post("/settings/dht", s.handleSetDHTEnabled)
 	// WebSocket endpoints
 	s.router.Get("/ws", s.handleWebSocket)
 	s.router.Get("/ws/stats", s.handleStatsWebSocket)
@@ -343,4 +357,86 @@ func respondWithJSON(w http.ResponseWriter, code int, payload interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	w.Write(response)
+}
+
+func (s *Server) handleGetQuickStats(w http.ResponseWriter, r *http.Request) {
+	var reply daemon.QuickStatsReply
+	if err := s.daemon.GetQuickStats(&struct{}{}, &reply); err != nil {
+		respondWithError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	respondWithJSON(w, http.StatusOK, reply)
+}
+
+func (s *Server) handleSetDownloadPath(w http.ResponseWriter, r *http.Request) {
+	var args daemon.SetDownloadPathArgs
+	if err := json.NewDecoder(r.Body).Decode(&args); err != nil {
+		respondWithError(w, http.StatusBadRequest, "Invalid request payload")
+		return
+	}
+	if args.Path == "" {
+		respondWithError(w, http.StatusBadRequest, "Path cannot be empty")
+		return
+	}
+
+	if err := s.daemon.SetDownloadPath(&args, &struct{}{}); err != nil {
+		respondWithError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	respondWithJSON(w, http.StatusOK, map[string]string{"message": "Download path updated successfully"})
+}
+
+func (s *Server) handleGetDownloadPath(w http.ResponseWriter, r *http.Request) {
+	var reply daemon.GetDownloadPathReply
+	if err := s.daemon.GetDownloadPath(&struct{}{}, &reply); err != nil {
+		respondWithError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// Return the path in a simple JSON object: {"path": "/your/path"}
+	respondWithJSON(w, http.StatusOK, reply)
+}
+
+func (s *Server) handleClearHistory(w http.ResponseWriter, r *http.Request) {
+	if err := s.daemon.ClearHistory(&struct{}{}, &struct{}{}); err != nil {
+		respondWithError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	respondWithJSON(w, http.StatusOK, map[string]string{"message": "Torrent history cleared successfully."})
+}
+
+func (s *Server) handleResetSettings(w http.ResponseWriter, r *http.Request) {
+	if err := s.daemon.ResetSettings(&struct{}{}, &struct{}{}); err != nil {
+		respondWithError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	respondWithJSON(w, http.StatusOK, map[string]string{"message": "All settings have been reset to their default values."})
+}
+
+func (s *Server) handleGetDHTEnabled(w http.ResponseWriter, r *http.Request) {
+	var reply daemon.GetDHTEnabledReply
+	if err := s.daemon.GetDHTEnabled(&struct{}{}, &reply); err != nil {
+		respondWithError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	respondWithJSON(w, http.StatusOK, reply)
+}
+
+// NEW: Handler to enable or disable DHT.
+func (s *Server) handleSetDHTEnabled(w http.ResponseWriter, r *http.Request) {
+	var args daemon.SetDHTEnabledArgs
+	if err := json.NewDecoder(r.Body).Decode(&args); err != nil {
+		respondWithError(w, http.StatusBadRequest, "Invalid request payload, expected {\"enabled\": true/false}")
+		return
+	}
+
+	if err := s.daemon.SetDHTEnabled(&args, &struct{}{}); err != nil {
+		respondWithError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	message := "DHT has been disabled."
+	if args.Enabled {
+		message = "DHT has been enabled."
+	}
+	respondWithJSON(w, http.StatusOK, map[string]string{"message": message})
 }

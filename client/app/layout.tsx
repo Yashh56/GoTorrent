@@ -2,6 +2,7 @@ import { SettingsProvider } from '@/context/settingsContext';
 import './globals.css';
 import type { Metadata } from 'next';
 import { Inter } from 'next/font/google';
+import { Toaster } from '@/components/ui/toaster';
 
 const inter = Inter({ subsets: ['latin'] });
 
@@ -18,7 +19,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="dark">
       <SettingsProvider>
-        <body className={inter.className}>{children}</body>
+        <body className={inter.className}>{children} <Toaster /></body>
       </SettingsProvider>
     </html>
   );

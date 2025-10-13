@@ -24,6 +24,15 @@ func NewStore(dbPath string) (*Store, error) {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}
 
+	createSettingsTableSQL := `CREATE TABLE IF NOT EXISTS settings (
+		key TEXT PRIMARY KEY,
+		value TEXT
+	);`
+
+	if _, err := db.Exec(createSettingsTableSQL); err != nil {
+		return nil, fmt.Errorf("failed to create an settings table : %w", err)
+	}
+
 	createTableSQL := `
 	CREATE TABLE IF NOT EXISTS torrents (
 		info_hash TEXT PRIMARY KEY,
@@ -170,6 +179,46 @@ func (s *Store) GetTotalDownloaded() (int64, error) {
 	var total int64
 	err := s.db.QueryRow("SELECT COALESCE(SUM(bytes_downloaded), 0) FROM torrents").Scan(&total)
 	return total, err
+}
+
+func (s *Store) GetTotalRows() (int64, error) {
+	var total int64
+	err := s.db.QueryRow("SELECT COUNT(*) FROM torrents").Scan(&total)
+	return total, err
+}
+
+func (s *Store) GetSettings(key string) (string, error) {
+	var value string
+	err := s.db.QueryRow("SELECT value FROM settings WHERE key = ?", key).Scan(&value)
+	if err != nil && err != sql.ErrNoRows {
+		return "", err
+	}
+	return value, nil
+}
+
+func (s *Store) SetSetting(key, value string) error {
+	_, err := s.db.Exec(`
+	INSERT INTO settings (key,value) VALUES (?,?)
+	ON CONFLICT(key) DO UPDATE SET value = excluded.value
+	`, key, value)
+	return err
+}
+
+func (s *Store) ClearHistory() error {
+	// Using DELETE FROM is safer than DROP TABLE as it just removes data.
+	_, err := s.db.Exec("DELETE FROM torrents")
+	if err != nil {
+		return fmt.Errorf("failed to clear torrent history from database: %w", err)
+	}
+	// SQLite's VACUUM command reclaims space. Optional but good practice.
+	_, err = s.db.Exec("VACUUM")
+	return err
+}
+
+// NEW: A function to delete all records from the settings table.
+func (s *Store) ResetSettings() error {
+	_, err := s.db.Exec("DELETE FROM settings")
+	return err
 }
 
 // Close gracefully closes the database connection.

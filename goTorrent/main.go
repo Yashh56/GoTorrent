@@ -12,15 +12,19 @@ import (
 )
 
 func main() {
+	apiServer := api.NewServer(nil)
+
 	dbPath := "gotorrent.db"
-	daemonServer, err := daemon.NewServer(dbPath)
+	daemonServer, err := daemon.NewServer(dbPath, apiServer)
 	if err != nil {
 		log.Fatalf("Failed to start daemon server: %v", err)
 	}
 
+	apiServer.SetDaemon(daemonServer)
+
 	go func() {
 		rpc.Register(daemonServer)
-		listener, err := net.Listen("tcp", "localhost:5000")
+		listener, err := net.Listen("tcp", "localhost:5000") // Changed port for clarity
 		if err != nil {
 			log.Fatalf("RPC Failed to listen: %v", err)
 		}
@@ -28,10 +32,8 @@ func main() {
 		rpc.Accept(listener)
 	}()
 
-	apiServer := api.NewServer(daemonServer)
-
 	go func() {
-		ticker := time.NewTicker(1 * time.Second) // Push updates every second
+		ticker := time.NewTicker(1 * time.Second)
 		defer ticker.Stop()
 		for range ticker.C {
 			apiServer.BroadcastProgress()
