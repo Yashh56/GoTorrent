@@ -158,17 +158,30 @@ export default function AddTorrent() {
     const getRecentTorrents = async () => {
       try {
         const res = await axios.get('http://localhost:8080/torrents/recent');
-        const res2 = await axios.get('http://localhost:8080/quick-stats');
         setRecentTorrents(res.data);
-        setActiveDownloads(res2.data.activeDownloads);
-        setTotalSize(res2.data.totalDownloaded);
-        setDownloadSpeed(res2.data.totalDownloadSpeed);
         setTotalTorrents(res.data.length);
       } catch (error) {
         console.log(error)
       }
     }
     getRecentTorrents();
+    const getQuickStats = async () => {
+      try {
+        
+        const res2 = await axios.get('http://localhost:8080/quick-stats');
+        
+        setActiveDownloads(res2.data.activeDownloads);
+        setTotalSize(res2.data.totalDownloaded);
+        setDownloadSpeed(res2.data.totalDownloadSpeed);
+      } catch (error) {
+        console.log(error)
+      }
+    }
+
+    const interval = setInterval(getQuickStats, 1000);
+
+    // Cleanup interval on unmount
+    return () => clearInterval(interval);
   }, [])
 
 

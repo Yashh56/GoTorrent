@@ -21,6 +21,7 @@ import { Progress } from '@/components/ui/progress';
 import axios from 'axios';
 import { useSettings } from '@/context/settingsContext';
 import { Dialog } from './Dialog';
+import Link from 'next/link';
 
 interface Torrent {
   InfoHash: string;
@@ -45,12 +46,14 @@ const TorrentCard = memo(({
   torrent,
   onPause,
   onResume,
-  onDelete
+  onDelete,
+  style
 }: {
   torrent: Torrent;
   onPause: (hash: string) => void;
   onResume: (hash: string) => void;
   onDelete: (hash: string) => void;
+  style?: React.CSSProperties;
 }) => {
   const formatBytes = useCallback((bytes: number, decimals = 2) => {
     if (bytes === 0) return '0 B';
@@ -104,136 +107,137 @@ const TorrentCard = memo(({
   const statusLower = torrent.Status.toLowerCase();
 
   return (
-    <div className="group bg-gradient-to-br from-gray-800/40 to-gray-900/40 backdrop-blur-sm rounded-2xl p-6 border border-gray-700/50 hover:border-gray-600/50 transition-all duration-300 hover:shadow-2xl hover:shadow-blue-500/10">
-      <div className="flex items-start justify-between mb-6">
-        <div className="flex-1 min-w-0">
-          <h3 className="font-semibold text-xl mb-2 truncate text-gray-100 group-hover:text-white transition-colors" title={torrent.Name}>
-            {torrent.Name}
-          </h3>
-          <div className="flex items-center gap-4 text-sm">
-            <span className={`flex items-center gap-2 px-3 py-1 rounded-full bg-gray-800/50 ${getStatusColor(torrent.Status)}`}>
-              {getStatusIcon(torrent.Status)}
-              {torrent.Status}
+    <div style={style} className="mb-6">
+      <div className="group bg-gradient-to-br from-gray-800/40 to-gray-900/40 backdrop-blur-sm rounded-2xl p-6 border border-gray-700/50 hover:border-gray-600/50 transition-all duration-300 hover:shadow-2xl hover:shadow-blue-500/10">
+        <div className="flex items-start justify-between mb-6">
+          <div className="flex-1 min-w-0">
+            <h3 className="font-semibold text-xl mb-2 truncate text-gray-100 group-hover:text-white transition-colors" title={torrent.Name}>
+              {torrent.Name}
+            </h3>
+            <div className="flex items-center gap-4 text-sm">
+              <span className={`flex items-center gap-2 px-3 py-1 rounded-full bg-gray-800/50 ${getStatusColor(torrent.Status)}`}>
+                {getStatusIcon(torrent.Status)}
+                {torrent.Status}
+              </span>
+              <span className="text-gray-400">{formatBytes(torrent.TotalLength)}</span>
+            </div>
+          </div>
+          {statusLower === 'downloading' && (
+            <div className="flex gap-2">
+              <Dialog
+                description={`Are you sure you want to pause "${torrent.Name}"?`}
+                icon={<Pause className="h-4 w-4" />}
+                triggerAction={() => onPause(torrent.InfoHash)}
+                triggerText='Pause'
+                cancelText='Cancel'
+                triggerVariant='outline'
+                actionText='Pause'
+              />
+              <Dialog
+                description={`Are you sure you want to delete "${torrent.Name}"? This action cannot be undone.`}
+                icon={<Trash2 className="h-4 w-4" />}
+                triggerAction={() => onDelete(torrent.InfoHash)}
+                triggerText='Delete'
+                cancelText='Cancel'
+                triggerVariant='destructive'
+                actionText='Delete'
+              />
+            </div>
+          )}
+          {statusLower === "paused" && (
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onResume(torrent.InfoHash)}
+                className="border-gray-600 text-gray-300 hover:bg-gray-700 hover:text-white hover:border-gray-500 transition-all"
+              >
+                <Play className="h-4 w-4" />
+              </Button>
+              <Dialog
+                description={`Are you sure you want to delete "${torrent.Name}"? This action cannot be undone.`}
+                icon={<Trash2 className="h-4 w-4" />}
+                triggerAction={() => onDelete(torrent.InfoHash)}
+                triggerText='Delete'
+                cancelText='Cancel'
+                triggerVariant='destructive'
+                actionText='Delete'
+              />
+            </div>
+          )}
+          {statusLower === "stopped" && (
+            <div className="flex gap-2">
+              <Dialog
+                description={`Are you sure you want to delete "${torrent.Name}"? This action cannot be undone.`}
+                icon={<Trash2 className="h-4 w-4" />}
+                triggerAction={() => onDelete(torrent.InfoHash)}
+                triggerText='Delete'
+                cancelText='Cancel'
+                triggerVariant='destructive'
+                actionText='Delete'
+              />
+            </div>
+          )}
+          {statusLower === "completed" && (
+            <div className="flex gap-2">
+              <Button size="sm" variant="outline">
+                <Check className="h-4 w-4 text-green-400" />
+              </Button>
+              <Dialog
+                description={`Are you sure you want to delete "${torrent.Name}"? This action cannot be undone.`}
+                icon={<Trash2 className="h-4 w-4" />}
+                triggerAction={() => onDelete(torrent.InfoHash)}
+                triggerText='Delete'
+                cancelText='Cancel'
+                triggerVariant='destructive'
+                actionText='Delete'
+              />
+            </div>
+          )}
+        </div>
+
+        <div className="mb-6">
+          <div className="flex justify-between items-center text-sm mb-3">
+            <span className="text-gray-300">
+              {formatBytes(torrent.BytesDownloaded)} / {formatBytes(torrent.TotalLength)}
             </span>
-            <span className="text-gray-400">{formatBytes(torrent.TotalLength)}</span>
+            <span className="font-semibold text-white">{progress.toFixed(1)}%</span>
+          </div>
+          <div className="relative">
+            <Progress value={progress} className="h-3 bg-gray-800 rounded-full overflow-hidden" />
+            <div className="absolute inset-0 bg-gradient-to-r from-blue-500/20 to-cyan-500/20 rounded-full opacity-50"></div>
           </div>
         </div>
-        {statusLower === 'downloading' && (
-          <div className="flex gap-2">
-            <Dialog
-              description={`Are you sure you want to pause "${torrent.Name}"?`}
-              icon={<Pause className="h-4 w-4" />}
-              triggerAction={() => onPause(torrent.InfoHash)}
-              triggerText='Pause'
-              cancelText='Cancel'
-              triggerVariant='outline'
-              actionText='Pause'
-            />
-             <Dialog
-              description={`Are you sure you want to delete "${torrent.Name}"? This action cannot be undone.`}
-              icon={<Trash2 className="h-4 w-4" />}
-              triggerAction={() => onDelete(torrent.InfoHash)}
-              triggerText='Delete'
-              cancelText='Cancel'
-              triggerVariant='destructive'
-              actionText='Delete'
-            />
-          </div>
-        )}
-        {statusLower === "paused" && (
-          <div className="flex gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => onResume(torrent.InfoHash)}
-              className="border-gray-600 text-gray-300 hover:bg-gray-700 hover:text-white hover:border-gray-500 transition-all"
-            >
-              <Play className="h-4 w-4" />
-            </Button>
-            <Dialog
-              description={`Are you sure you want to delete "${torrent.Name}"? This action cannot be undone.`}
-              icon={<Trash2 className="h-4 w-4" />}
-              triggerAction={() => onDelete(torrent.InfoHash)}
-              triggerText='Delete'
-              cancelText='Cancel'
-              triggerVariant='destructive'
-              actionText='Delete'
-            />
-          </div>
-        )}
-        {statusLower === "stopped" && (
-          <div className="flex gap-2">
-            <Dialog
-              description={`Are you sure you want to delete "${torrent.Name}"? This action cannot be undone.`}
-              icon={<Trash2 className="h-4 w-4" />}
-              triggerAction={() => onDelete(torrent.InfoHash)}
-              triggerText='Delete'
-              cancelText='Cancel'
-              triggerVariant='destructive'
-              actionText='Delete'
-            />
-          </div>
-        )}
-        {statusLower === "completed" && (
-          <div className="flex gap-2">
-            <Button size="sm" variant="outline">
-              <Check className="h-4 w-4 text-green-400" />
-            </Button>
-            <Dialog
-              description={`Are you sure you want to delete "${torrent.Name}"? This action cannot be undone.`}
-              icon={<Trash2 className="h-4 w-4" />}
-              triggerAction={() => onDelete(torrent.InfoHash)}
-              triggerText='Delete'
-              cancelText='Cancel'
-              triggerVariant='destructive'
-              actionText='Delete'
-            />
-          </div>
-        )}
-      </div>
 
-      <div className="mb-6">
-        <div className="flex justify-between items-center text-sm mb-3">
-          <span className="text-gray-300">
-            {formatBytes(torrent.BytesDownloaded)} / {formatBytes(torrent.TotalLength)}
-          </span>
-          <span className="font-semibold text-white">{progress.toFixed(1)}%</span>
-        </div>
-        <div className="relative">
-          <Progress value={progress} className="h-3 bg-gray-800 rounded-full overflow-hidden" />
-          <div className="absolute inset-0 bg-gradient-to-r from-blue-500/20 to-cyan-500/20 rounded-full opacity-50"></div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="bg-gray-800/30 rounded-xl p-4 border border-gray-700/50">
-          <div className="flex items-center gap-2 mb-1">
-            <Download className="h-4 w-4 text-blue-400" />
-            <span className="text-xs text-gray-400 uppercase tracking-wide">Download</span>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <div className="bg-gray-800/30 rounded-xl p-4 border border-gray-700/50">
+            <div className="flex items-center gap-2 mb-1">
+              <Download className="h-4 w-4 text-blue-400" />
+              <span className="text-xs text-gray-400 uppercase tracking-wide">Download</span>
+            </div>
+            <p className="font-semibold text-white">{formatSpeed(torrent.DownloadSpeed)}</p>
           </div>
-          <p className="font-semibold text-white">{formatSpeed(torrent.DownloadSpeed)}</p>
-        </div>
-        <div className="bg-gray-800/30 rounded-xl p-4 border border-gray-700/50">
-          <div className="flex items-center gap-2 mb-1">
-            <Users className="h-4 w-4 text-purple-400" />
-            <span className="text-xs text-gray-400 uppercase tracking-wide">Peers</span>
+          <div className="bg-gray-800/30 rounded-xl p-4 border border-gray-700/50">
+            <div className="flex items-center gap-2 mb-1">
+              <Users className="h-4 w-4 text-purple-400" />
+              <span className="text-xs text-gray-400 uppercase tracking-wide">Peers</span>
+            </div>
+            <p className="font-semibold text-white">{torrent.ActivePeers}</p>
           </div>
-          <p className="font-semibold text-white">{torrent.ActivePeers}</p>
-        </div>
-        <div className="bg-gray-800/30 rounded-xl p-4 border border-gray-700/50">
-          <div className="flex items-center gap-2 mb-1">
-            <Clock className="h-4 w-4 text-orange-400" />
-            <span className="text-xs text-gray-400 uppercase tracking-wide">ETA</span>
+          <div className="bg-gray-800/30 rounded-xl p-4 border border-gray-700/50">
+            <div className="flex items-center gap-2 mb-1">
+              <Clock className="h-4 w-4 text-orange-400" />
+              <span className="text-xs text-gray-400 uppercase tracking-wide">ETA</span>
+            </div>
+            <p className="font-semibold text-white">
+              {progress >= 100 ? 'Complete' : formatETA(torrent.ETA)}
+            </p>
           </div>
-          <p className="font-semibold text-white">
-            {progress >= 100 ? 'Complete' : formatETA(torrent.ETA)}
-          </p>
         </div>
       </div>
     </div>
   );
 }, (prevProps, nextProps) => {
-  // Custom comparison for memo - only re-render if these specific fields change
   const prev = prevProps.torrent;
   const next = nextProps.torrent;
 
@@ -253,8 +257,6 @@ export default function TorrentList() {
   const [torrents, setTorrents] = useState<TorrentList>({});
   const [searchTerm, setSearchTerm] = useState('');
   const [filter, setFilter] = useState('all');
-
-  console.log(torrents)
 
   const settings = useSettings();
   const notificationsEnabled = settings?.notificationsEnabled ?? true;
@@ -299,46 +301,12 @@ export default function TorrentList() {
     }
   }, [notificationsEnabled]);
 
-  // Throttle WebSocket updates to reduce re-render frequency
-  const lastUpdateTime = useRef<number>(0);
-  const pendingUpdate = useRef<TorrentList | null>(null);
-  const updateTimeoutRef = useRef<NodeJS.Timeout>();
-
+  // Improved WebSocket update handling - removed throttling that causes delays
   const processTorrentUpdate = useCallback((newTorrents: TorrentList) => {
-    const now = Date.now();
-    const timeSinceLastUpdate = now - lastUpdateTime.current;
-
-    // Update immediately if it's been more than 500ms, otherwise throttle
-    if (timeSinceLastUpdate >= 500) {
-      lastUpdateTime.current = now;
-
-      Object.values(newTorrents).forEach(torrent => {
-        sendCompletionNotification(torrent);
-      });
-
-      setTorrents(newTorrents);
-      pendingUpdate.current = null;
-    } else {
-      // Store the update and schedule it
-      pendingUpdate.current = newTorrents;
-
-      if (updateTimeoutRef.current) {
-        clearTimeout(updateTimeoutRef.current);
-      }
-
-      updateTimeoutRef.current = setTimeout(() => {
-        if (pendingUpdate.current) {
-          lastUpdateTime.current = Date.now();
-
-          Object.values(pendingUpdate.current).forEach(torrent => {
-            sendCompletionNotification(torrent);
-          });
-
-          setTorrents(pendingUpdate.current);
-          pendingUpdate.current = null;
-        }
-      }, 500 - timeSinceLastUpdate);
-    }
+    Object.values(newTorrents).forEach(torrent => {
+      sendCompletionNotification(torrent);
+    });
+    setTorrents(newTorrents);
   }, [sendCompletionNotification]);
 
   useEffect(() => {
@@ -354,7 +322,6 @@ export default function TorrentList() {
         });
 
         setTorrents(initialTorrents);
-        console.log('Initial torrents fetched:', initialTorrents);
       } catch (error) {
         console.error('Error fetching initial torrents:', error);
       }
@@ -369,7 +336,7 @@ export default function TorrentList() {
       ws.onopen = () => console.log('WebSocket connection established');
 
       ws.onmessage = (event) => {
-        if (ws.readyState !== WebSocket.OPEN) return; // <- Add this
+        if (ws.readyState !== WebSocket.OPEN) return;
         const data: ListTorrentsReply = JSON.parse(event.data);
         if (data.Torrents) {
           processTorrentUpdate(data.Torrents);
@@ -382,12 +349,10 @@ export default function TorrentList() {
 
       ws.onclose = (event) => {
         console.log('WebSocket connection closed', event);
-        // Only reconnect if it wasn’t intentional (e.g., component unmount)
         if (!event.wasClean) {
           reconnectTimeoutRef.current = setTimeout(connectWebSocket, 3000);
         }
       };
-
     };
 
     connectWebSocket();
@@ -399,13 +364,10 @@ export default function TorrentList() {
       if (reconnectTimeoutRef.current) {
         clearTimeout(reconnectTimeoutRef.current);
       }
-      if (updateTimeoutRef.current) {
-        clearTimeout(updateTimeoutRef.current);
-      }
     };
   }, [processTorrentUpdate]);
 
-  // Memoize filtered torrents to avoid recalculating on every render
+  // Memoize filtered torrents
   const filteredTorrents = useMemo(() => {
     return Object.values(torrents)
       .filter(torrent => {
@@ -418,54 +380,40 @@ export default function TorrentList() {
         const aIsDownloading = a.Status.toLowerCase().includes('downloading');
         const bIsDownloading = b.Status.toLowerCase().includes('downloading');
 
-        // Downloading torrents come first
         if (aIsDownloading && !bIsDownloading) return -1;
         if (!aIsDownloading && bIsDownloading) return 1;
 
-        // Within same category, sort alphabetically by name
         return a.Name.localeCompare(b.Name, undefined, { sensitivity: 'base' });
       });
   }, [torrents, searchTerm, filter]);
 
   const handlePause = useCallback(async (infoHash: string) => {
     try {
-      console.log('clicked')
-      const res = await axios.post(`http://localhost:8080/torrents/${infoHash}/pause`);
-      console.log(res.data);
+      await axios.post(`http://localhost:8080/torrents/${infoHash}/pause`);
     } catch (error) {
-      console.log(error);
+      console.error('Error pausing torrent:', error);
     }
   }, []);
 
   const handleResume = useCallback(async (infoHash: string) => {
     try {
-      const res = await axios.post(`http://localhost:8080/torrents/${infoHash}/resume`);
-      console.log(res.data)
+      await axios.post(`http://localhost:8080/torrents/${infoHash}/resume`);
     } catch (error) {
-      console.log(error);
+      console.error('Error resuming torrent:', error);
     }
   }, []);
 
   const handleDelete = useCallback(async (infoHash: string) => {
     try {
-      console.log('delete clicked')
-      const res = await axios.delete(`http://localhost:8080/torrents/${infoHash}`);
-      console.log(res.data);
+      await axios.delete(`http://localhost:8080/torrents/${infoHash}`);
       notifiedTorrents.current.delete(infoHash);
       setTorrents((prev) => {
         const updated = { ...prev };
         delete updated[infoHash];
-
-        // Remove deleted torrent from pending updates
-        if (pendingUpdate.current) {
-          delete pendingUpdate.current[infoHash];
-        }
-
         return updated;
       });
-
     } catch (error) {
-      console.log(error);
+      console.error('Error deleting torrent:', error);
     }
   }, []);
 
@@ -534,7 +482,7 @@ export default function TorrentList() {
         </div>
 
         {/* Torrent Grid */}
-        <div className="grid gap-6">
+        <div>
           {filteredTorrents.map((torrent) => (
             <TorrentCard
               key={torrent.InfoHash}
@@ -556,13 +504,15 @@ export default function TorrentList() {
                   ? 'Try adjusting your search or filter criteria'
                   : 'Add your first torrent to get started'}
               </p>
-              <Button className="bg-blue-600 hover:bg-blue-700 text-white">
-                Add Torrent
-              </Button>
+              <Link href={'/add'}>
+                <Button className="bg-blue-600 hover:bg-blue-700 text-white">
+                  Add Torrent
+                </Button>
+              </Link>
             </div>
           </div>
         )}
       </div>
-    </div>
+    </div >
   );
 }
