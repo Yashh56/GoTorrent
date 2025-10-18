@@ -37,6 +37,11 @@ export default function Sidebar({ activeView, setActiveView }: SidebarProps) {
       }
     }
     getQuickStats();
+
+    const interval = setInterval(getQuickStats, 5000);
+
+    // Cleanup interval on unmount
+    return () => clearInterval(interval);
   },[])
 
   const formatBytes = (bytes: number, decimals = 2) => {
