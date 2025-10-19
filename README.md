@@ -2,7 +2,6 @@
 
 GoTorrent is a robust, feature-rich BitTorrent client built from the ground up in Go. It features a powerful, concurrent backend daemon and can be controlled via a command-line interface (CLI) or a sleek, real-time web dashboard built with React and Next.js.
 
-![GoTorrent Dashboard](https://via.placeholder.com/800x400?text=GoTorrent+Web+Dashboard)
 *The GoTorrent web dashboard provides a real-time view of all active downloads.*
 
 ---
@@ -58,6 +57,13 @@ GoTorrent uses a decoupled client-server model. The `gotorrentd` daemon is the c
 | **Styling** | Tailwind CSS | Utility-first styling |
 | **HTTP Client** | Axios | Making HTTP requests to the backend API |
 
+### DevOps
+
+| Component | Technology | Purpose |
+|-----------|-----------|---------|
+| **Containerization** | Docker | Consistent development and deployment environment |
+| **Orchestration** | Docker Compose | Multi-container application management |
+
 ---
 
 ## 🚀 Getting Started
@@ -66,19 +72,83 @@ To get a local copy up and running, follow these simple steps.
 
 ### Prerequisites
 
+**Option 1: Docker (Recommended)**
+- **Docker**: Version 20.10 or later
+- **Docker Compose**: Version 2.0 or later
+
+**Option 2: Manual Installation**
 - **Go**: Version 1.18 or later
 - **Node.js**: Version 16 or later (for the web dashboard)
 
-### Installation & Running
+---
 
-#### 1. Clone the repository
+## 🐳 Quick Start with Docker (Recommended)
+
+The easiest way to run GoTorrent is using Docker Compose, which automatically sets up both the backend and frontend in isolated containers.
+
+### 1. Clone the repository
 
 ```bash
 git clone https://github.com/Yashh56/GoTorrent.git
 cd GoTorrent
 ```
 
-#### 2. Run the Backend Daemon
+### 2. Start with Docker Compose
+
+```bash
+docker-compose up --build
+```
+
+This single command will:
+- Build the backend daemon container
+- Build the frontend dashboard container
+- Start both services with proper networking
+- Set up persistent volumes for downloads and database
+
+The services will be available at:
+- **Web Dashboard**: `http://localhost:3000`
+- **Backend API**: `http://localhost:8080`
+
+### 3. Stop the services
+
+```bash
+# Stop and remove containers
+docker-compose down
+
+# Stop and remove containers, volumes, and downloaded data
+docker-compose down -v
+```
+
+### 4. View logs
+
+```bash
+# View all logs
+docker-compose logs
+
+# View backend logs only
+docker-compose logs backend
+
+# View frontend logs only
+docker-compose logs frontend
+
+# Follow logs in real-time
+docker-compose logs -f
+```
+
+---
+
+## 🔧 Manual Installation & Running
+
+If you prefer to run the services without Docker, follow these steps.
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/Yashh56/GoTorrent.git
+cd GoTorrent
+```
+
+### 2. Run the Backend Daemon
 
 Open a terminal and start the `gotorrentd` server. This is the core of the application and must be running in the background.
 
@@ -88,7 +158,7 @@ go run ./cmd/gotorrentd/main.go
 
 You should see logs indicating that the database, DHT server, and API server have started.
 
-#### 3. Run the Frontend Dashboard
+### 3. Run the Frontend Dashboard
 
 Open a second terminal, navigate to the dashboard directory, install dependencies, and start the development server.
 
@@ -100,7 +170,7 @@ npm run dev
 
 Open your browser and navigate to `http://localhost:3000` to see the web interface.
 
-#### 4. Use the CLI Client (Optional)
+### 4. Use the CLI Client (Optional)
 
 Open a third terminal to use the command-line interface.
 
@@ -137,12 +207,16 @@ go run ./cmd/gotorrent/main.go remove <torrent-id> --delete-data
 │   ├── components/     # React components
 │   ├── pages/          # Next.js pages
 │   └── styles/         # CSS/Tailwind styles
-└── pkg/                # Shared Go packages
-    ├── api/            # API server logic
-    ├── daemon/         # Core daemon orchestrator and database store
-    ├── p2p/            # Peer-to-peer download/upload engine
-    ├── torrent/        # .torrent file and magnet link parser
-    └── tracker/        # Client for communicating with trackers
+├── pkg/                # Shared Go packages
+│   ├── api/            # API server logic
+│   ├── daemon/         # Core daemon orchestrator and database store
+│   ├── p2p/            # Peer-to-peer download/upload engine
+│   ├── torrent/        # .torrent file and magnet link parser
+│   └── tracker/        # Client for communicating with trackers
+├── docker-compose.yml  # Docker Compose configuration
+├── Dockerfile          # Backend Docker image
+└── dashboard/
+    └── Dockerfile      # Frontend Docker image
 ```
 
 ---
@@ -161,6 +235,28 @@ The REST API runs on `http://localhost:8080` by default. Key endpoints include:
 
 ---
 
+## 🐋 Docker Configuration
+
+### Environment Variables
+
+The Docker setup supports the following environment variables (configured in `docker-compose.yml`):
+
+**Backend:**
+- `PORT` - API server port (default: 8080)
+- `DOWNLOADS_DIR` - Directory for downloaded files (default: /downloads)
+- `DB_PATH` - SQLite database path (default: /data/gotorrent.db)
+
+**Frontend:**
+- `NEXT_PUBLIC_API_URL` - Backend API URL (default: http://localhost:8080)
+
+### Volumes
+
+Docker Compose creates persistent volumes for:
+- `gotorrent-downloads` - Stores downloaded torrent files
+- `gotorrent-data` - Stores the SQLite database
+
+---
+
 ## 🤝 Contributing
 
 Contributions are what make the open-source community such an amazing place to learn, inspire, and create. Any contributions you make are **greatly appreciated**.
@@ -175,6 +271,6 @@ Contributions are what make the open-source community such an amazing place to l
 
 ## 📄 License
 
-Distributed under the MIT License. See  [License](./LICENSE) file for more information.
+Distributed under the MIT License. See [License](./LICENSE) file for more information.
 
 ---
