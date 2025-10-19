@@ -1,0 +1,47 @@
+version: '3.8'
+
+services:
+  # The Go Backend Daemon
+  backend:
+    build:
+      context: .  # Build from the root directory using the main Dockerfile
+      dockerfile: Dockerfile
+    container_name: gotorrent_backend
+    networks:
+      - gotorrent-net
+    ports:
+      - "8080:8080"      # API / WebSockets
+      - "5000:5000"      # CLI (RPC)
+      - "6881:6881/udp"  # DHT
+    volumes:
+      # Use named volumes to persist your database and downloads
+      # This is much safer than binding to a host folder.
+      - gotorrent-data:/app/data
+      - gotorrent-downloads:/app/downloads
+    # We need to tell the daemon to use these volume paths
+    command: ./gotorrentd -dbpath /app/data/gotorrent.db -downloadpath /app/downloads
+    
+  # The Next.js Frontend
+  frontend:
+    build:
+      context: ./dashboard  # Build from the /dashboard directory
+      dockerfile: Dockerfile
+    container_name: gotorrent_frontend
+    ports:
+      - "3000:3000"
+    networks:
+      - gotorrent-net
+    depends_on:
+      - backend
+    # This environment variable tells the frontend how to find the backend
+    environment:
+      - API_BASE_URL=http://backend:8080
+
+networks:
+  gotorrent-net:
+    driver: bridge
+
+# Define the named volumes for persistent data
+volumes:
+  gotorrent-data:
+  gotorrent-downloads:
